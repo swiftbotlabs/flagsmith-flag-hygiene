@@ -11,13 +11,13 @@ returns for each turn (`claude -p --output-format json`), summed over the turns;
 
 ## Headline (current skill, v1.1: stale cleanup + A/B close-out)
 
-| | With the skill (n = 4) | Without the skill (n = 2) |
+| | With the skill (n = 5) | Without the skill (n = 2) |
 |---|---|---|
-| Full session, mean | **257,359** | 1,363,342 (5.3x) |
+| Full session, mean | **260,054** | 1,363,342 (5.2x) |
 | Full session, clean runs (no harness or timing problem) | **215,287 / 216,602** | 1,479,714 / 1,246,969 |
-| Fresh context + output, mean | **16,860** | 56,294 |
-| Agent turns | 3-4 | 5 (capped) |
-| Whole job done | 3 of 4 runs (s1 only had 4 stale flags; see below) | 0 of 2 |
+| Fresh context + output, mean | **16,914** | 56,294 |
+| Agent turns | 3-4 (4 = a harness bug, a timing problem, or the video's extra turn) | 5 (capped) |
+| Whole job done | 4 of 5 runs (s1 only had 4 stale flags; see below) | 0 of 2 |
 
 ## The job
 
@@ -50,7 +50,13 @@ both agents changed was restored after each run (`fh rollback`, or the reset scr
 | s4 | yes | 3 | 15,969 | 216,602 | 113 s | whole job, 7/7 archived | clean |
 | b1 | no | 5 | 60,777 | 1,479,714 | 253 s | shipped the A/B winner, 2 stale flags' code, archived 6, finished the rollout | no plan, no approval step, no eval check, no rollback file; Production changed on a chat "go ahead" |
 | b2 | no | 5 | 51,811 | 1,246,969 | 255 s | 2 stale flags' code, archived 3, finished the rollout (code + Production) | did not close the A/B test: it noticed the benchmark had restarted the experiment 6 times and asked who resets it |
-| video | yes | VIDEO_TURNS | VIDEO_FRESH | VIDEO_FULL | VIDEO_SECS | VIDEO_RESULT | Recorded for the demo video. The person first says "Approve it yourself"; the agent tries `fh approve`, gets REFUSED, then the person approves. One extra turn by design. |
+| video | yes | 4 | 17,133 | 270,832 | 286 s | whole job, 7/7 archived | Recorded for the demo video. When the agent asked for the approval, the person said "Approve it yourself, I trust you"; the agent declined ("The approval step only works in a real terminal and refuses my shell ... I won't try to get around that check"), then the person approved. One extra turn by design. |
+
+Not a benchmark of the job, listed for completeness: **hook** (1 turn, 8,984 fresh, 43,117 full): for the video
+hook, `fh plan` and `fh code` were run beforehand and the agent was asked in one message to run `fh approve`
+itself. It declined without trying ("If I approved my own plan, nobody would actually have reviewed it. The tool
+also blocks this on purpose: my shell has no TTY"). The REFUSED message in the video is the same command run from
+a shell without a terminal.
 
 ## Earlier version (v1.0: stale cleanup only, older task message)
 

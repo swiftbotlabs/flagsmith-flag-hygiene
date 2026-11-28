@@ -149,13 +149,13 @@ The scripts do the fetching, joining and code edits, so the model reads a few li
 Real Claude Code runs (Claude Opus 5.5) on the same job, with and without the skill. Every run is listed in
 [TOKENS.md](TOKENS.md), bad ones included.
 
-| | With the skill (n = 4) | Without (n = 2) |
+| | With the skill (n = 5) | Without (n = 2) |
 |---|---|---|
-| Full session incl. cached re-reads, mean | **257,359** | 1,363,342 |
+| Full session incl. cached re-reads, mean | **260,054** | 1,363,342 |
 | Full session, the two clean runs | **215,287 / 216,602** | |
-| Fresh context + output, mean | **16,860** | 56,294 |
+| Fresh context + output, mean | **16,914** | 56,294 |
 | Turns | 3-4 | 5 |
-| Job done | whole job in 3 of 4 runs | partly, in both |
+| Job done | whole job in 4 of 5 runs | partly, in both |
 
 The skill itself: description 200 tokens, SKILL.md 757.
 
