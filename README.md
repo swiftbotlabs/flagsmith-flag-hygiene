@@ -139,7 +139,7 @@ python3 agent/hygiene_agent.py --repo ../acme-shop "Clean up the stale feature f
 python3 -m unittest discover -s tests -v
 ```
 
-31 tests. The end-to-end ones drive the real `flagsmith` binary against a local mock of the Flagsmith API ([tests/mock_flagsmith.py](tests/mock_flagsmith.py)), including:
+33 tests. The end-to-end ones drive the real `flagsmith` binary against a local mock of the Flagsmith API ([tests/mock_flagsmith.py](tests/mock_flagsmith.py)), including:
 
 - planted stale flag caught, and the same flag changed yesterday not caught;
 - planted orphan caught, and a dynamic key (`` `new_${k}` ``) blocking it;
