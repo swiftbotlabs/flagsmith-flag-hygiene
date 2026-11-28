@@ -56,7 +56,7 @@ fh rollback <id>            → if you change your mind
 
 ![The real run, condensed](docs/img/hero.png)
 
-Claude Code (Claude Opus 5.5) with this skill, on a Flagsmith Cloud project (free plan, two environments) and the [demo shop](demo-app/). The demo flags were created minutes earlier, so the repo's policy file (`.flag-hygiene.json`) sets the threshold to 10 minutes. The agent ran the scan, asked which way to settle `recommendations_v2`, planned, rewrote 8 files (and deleted the two helpers left unused), and applied after the approval:
+An earlier run (v1.0, before A/B support): Claude Code (Claude Opus 5.5) with this skill, on a Flagsmith Cloud project (free plan, two environments) and the [demo shop](demo-app/). The demo flags were created minutes earlier, so the repo's policy file (`.flag-hygiene.json`) sets the threshold to 10 minutes. The agent ran the scan, asked which way to settle `recommendations_v2`, planned, rewrote 8 files (and deleted the two helpers left unused), and applied after the approval:
 
 ```text
 $ fh scan
@@ -99,6 +99,8 @@ for the conversion ([tests/simulate_traffic.py](tests/simulate_traffic.py)).
 |---|---|---|---|---|
 | `checkout_cta`: "Checkout" vs "Buy now" | "Buy now" gets more shoppers to click through to checkout | 10% vs 16% | `buy_now` 97.8% chance to win, +39.8% (766 / 822 users) | ships `buy_now` (re-runs of this test for the benchmark: 98.2-99.8%) |
 | `search_placeholder`: "Search" vs example queries | examples get more searches | 20% vs 20% | `examples` 69.8% (794 / 747) | keeps it running |
+
+![Results of both A/B tests, read from Flagsmith Experimentation](docs/img/ab-results.png)
 
 After the person's approval, `fh apply` completes the experiment with the winner, serves the winning value in every
 environment with the variant weight at 0, checks it with `flagsmith eval --identity ... --test`, and archives the
@@ -144,18 +146,18 @@ Kept, always: flags with a permanent tag, multivariate variants, segment or iden
 ## Token efficiency
 
 The scripts do the fetching, joining and code edits, so the model reads a few lines, not API JSON.
-Real Claude Code runs (Claude Opus 5.5) on the same job, with and without the skill, two runs each:
+Real Claude Code runs (Claude Opus 5.5) on the same job, with and without the skill. Every run is listed in
+[TOKENS.md](TOKENS.md), bad ones included.
 
-| | With the skill | Without | Change |
-|---|---|---|---|
-| Demo run: fresh context + output | **21,792** | 33,902 | -36% |
-| Demo run: full session incl. cached re-reads | **424,408** | 630,043 | -33% |
-| Mean of 2 runs: fresh / full session | 20,174 / 381,274 | 34,281 / 657,842 | -41% / -42% |
-| Turns, agent time | 3, ~100 s | 5, ~117 s | |
-| Job done | 6 of 6 flags: code, rollout, archive, rollback file | 2-3 flags' code, 2 orphans archived or deleted | |
+| | With the skill (n = 4) | Without (n = 2) |
+|---|---|---|
+| Full session incl. cached re-reads, mean | **257,359** | 1,363,342 |
+| Full session, the two clean runs | **215,287 / 216,602** | |
+| Fresh context + output, mean | **16,860** | 56,294 |
+| Turns | 3-4 | 5 |
+| Job done | whole job in 3 of 4 runs | partly, in both |
 
-The skill itself: description 196 tokens, SKILL.md 1,011, `fh scan` output 204. n = 2, so the percentages are
-indicative. Method, both measures and the full benchmark table: [TOKENS.md](TOKENS.md).
+The skill itself: description 200 tokens, SKILL.md 757.
 
 ## How it compares
 
@@ -175,6 +177,7 @@ Both are good instruction-driven guides; this one puts the steps in scripts and 
 | SDK eval gate (`flagsmith eval --test`) before and after | yes | no | no |
 | Rollback file written before the first write | yes | no | no |
 | Stalled rollout (envs disagree): person picks finish/abandon | yes, then converged and archived | n/a | asks which path stays |
+| A/B test: reads the result, ships only a clear winner, refuses to pick one | yes (>= 95% chance, >= 100 users per arm) | not in this skill | asks the user which variant won |
 
 ## The agent loop (for teams that want it hands-off)
 
@@ -190,12 +193,13 @@ python3 agent/hygiene_agent.py --repo ../acme-shop "Clean up the stale feature f
 python3 -m unittest discover -s tests -v
 ```
 
-33 tests. The end-to-end ones drive the real `flagsmith` binary against a local mock of the Flagsmith API ([tests/mock_flagsmith.py](tests/mock_flagsmith.py)), including:
+42 tests. The end-to-end ones drive the real `flagsmith` binary against a local mock of the Flagsmith API ([tests/mock_flagsmith.py](tests/mock_flagsmith.py)), including:
 
 - planted stale flag caught, and the same flag changed yesterday not caught;
 - planted orphan caught, and a dynamic key (`` `new_${k}` ``) blocking it;
 - `approve` refused without a terminal, wrong answer refused, edited plan refused, a flag flipped after approval refused, code still reading the flag refused, with zero writes in each case;
-- the full job on the demo shop, then rollback back to the exact snapshot.
+- A/B tests: a clear winner is shipped; 96% ships and 94% doesn't; too few users or a failed sample-ratio check doesn't; asking it to pick a winner is refused; a result that changes after approval is refused;
+- the full job on the demo shop (incl. shipping the A/B winner), then rollback back to the exact snapshot.
 
 ## Repo map
 
@@ -204,7 +208,7 @@ skills/flagsmith-flag-hygiene/   the skill (SKILL.md, scripts/, references/)
 agent/hygiene_agent.py           agent loop with the human approval step
 demo-app/                        acme-shop: 8 flags in Flagsmith, JS + Python + CI
 tests/                           mock Flagsmith API + tests; seed_live.py seeds a real project
-bench/                           token measurement and the recorded session driver
+bench/                           recorded-session driver, run records, token summary, live reset, snapshot, delete guard
 ```
 
 MIT licensed. Made by Swift Bot Labs.

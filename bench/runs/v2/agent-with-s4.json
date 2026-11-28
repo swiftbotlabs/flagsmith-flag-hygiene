@@ -1,0 +1,49 @@
+{
+ "task": "Clean up the stale feature flags in this repo, and close out any A/B test that has a clear winner. Our policy: a flag unchanged for 10 minutes counts as stale (this is a demo project).",
+ "skill": true,
+ "turns": [
+  {
+   "prompt": "Clean up the stale feature flags in this repo, and close out any A/B test that has a clear winner. Our policy: a flag unchanged for 10 minutes counts as stale (this is a demo project).",
+   "usage": {
+    "input_tokens": 10,
+    "cache_creation_input_tokens": 9501,
+    "cache_read_input_tokens": 77863,
+    "output_tokens": 1101
+   },
+   "num_turns": 5,
+   "seconds": 26.4,
+   "result": "I ran the scan with your 10-minute stale threshold. It's a dry run, so nothing in Flagsmith or the code has changed yet. Here's the plan (`7fc76642769b`):\n\n**Will be cleaned up (6 flags):**\n\n| Flag | Why | What happens | Value it locks in |\n|---|---|---|---|\n| `checkout_cta` | A/B test: **buy_now wins** at 99.1% chance to win (+57.5%), with 584 users in control and 616 in buy_now | End the test, remove its code, archive the flag | `\"buy_now\"` |\n| `free_shipping_threshold` | Stale, unchanged for 29 min | Remove its code (4 places), archive the flag | `50` |\n| `legacy_search` | Stale | Remove its code (4 places), archive the flag | off |\n| `new_checkout` | Stale | Remove its code (5 places), archive the flag | on |\n| `old_onboarding` | Orphan: no code reads it | Archive the flag only | off |\n| `promo_banner_2025` | Orphan | Archive the flag only | `\"Holiday sale\"` |\n\n**Left alone:**\n- `search_placeholder`: an A/B test with **no clear winner** yet (69.8%, below the 95% bar), so it keeps running.\n- `dark_mode`: was changed 0 minutes ago.\n- `payments_kill_switch`: tagged permanent.\n- `gift_cards`: the code reads it in `src/home.js:3`, but the flag doesn't exist in Flagsmith. You may want to look at that separately.\n\n**Needs your decision: `recommendations_v2`.** This rollout is stalled: it's on in Development and off in Production.\n- **Finish:** turn it on everywhere, which is 1 change to Production.\n- **Abandon:** turn it off everywhere.\n\nTwo questions:\n1. Should `recommendations_v2` be **finished** or **abandoned**?\n2. Is the rest of the plan OK?\n\nOnce you answer, I'll remove the flag code on a git branch and run the tests. Nothing is written to Flagsmith until you approve it by running `fh approve` in your own terminal."
+  },
+  {
+   "prompt": "Finish recommendations_v2: it works well in Development. The plan is OK, go ahead.",
+   "usage": {
+    "input_tokens": 8,
+    "cache_creation_input_tokens": 2434,
+    "cache_read_input_tokens": 71264,
+    "output_tokens": 1240
+   },
+   "num_turns": 3,
+   "seconds": 32.1,
+   "result": "The code side is done and the tests pass. Nothing has been written to Flagsmith yet.\n\nYour decision to finish `recommendations_v2` produced a new plan, `3407663a5dda`: 7 flags archived, flag code removed for 5 of them, and 2 changes in Production (`recommendations_v2` turned on and the `checkout_cta` test ended on `buy_now`).\n\n**What changed in the code** (committed as `ab62d9c` on branch `flag-hygiene/3407663a5dda`, not pushed):\n- **Flag checks removed:** each branch on `checkout_cta`, `free_shipping_threshold`, `legacy_search`, `new_checkout` and `recommendations_v2` now keeps only the path matching the value the flag serves. That's across `api/pricing.py`, `src/cart.js`, `src/checkout.js`, `src/recommendations.js`, `src/search.js` and `src/shipping.js`.\n- **Dead code deleted:** `legacyCheckout` and `legacySearch` were no longer called anywhere.\n- **Test stubs removed:** the test stubs for these flags are gone.\n- **Deploy workflow edited:** in `.github/workflows/deploy.yml`, the step `flagsmith eval new_checkout --test && ./scripts/deploy-checkout.sh` is now just `./scripts/deploy-checkout.sh`. Since `new_checkout` is on everywhere, that check always passed, and it would have broken once the flag is archived. Have a look at this one when you review the branch.\n\n**Next step for you:** run this in your own terminal (it won't accept approval from my shell):\n\n```\npython3 .claude/skills/flagsmith-flag-hygiene/scripts/fh.py approve 3407663a5dda\n```\n\nTell me once it's approved and I'll apply the Flagsmith changes. That step writes an undo script before changing anything, and it stops if anything in Flagsmith or the A/B results has changed since the plan.\n\nTo open a PR afterwards, run `git push -u origin flag-hygiene/3407663a5dda && gh pr create --fill --body-file .flag-hygiene/pr-3407663a5dda.md`, or ask me to."
+  },
+  {
+   "prompt": "I approved plan 3407663a5dda in my terminal. Go ahead.",
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 1041,
+    "cache_read_input_tokens": 51506,
+    "output_tokens": 628
+   },
+   "num_turns": 2,
+   "seconds": 54.4,
+   "result": "The cleanup is done in Flagsmith. The last line from the apply step was: `APPLIED 3407663a5dda: 11 write(s). Archived 7/7. Eval gate after: ok.`\n\n- **Archived (7):** `checkout_cta`, `free_shipping_threshold`, `legacy_search`, `new_checkout`, `old_onboarding`, `promo_banner_2025`, `recommendations_v2`.\n- **`checkout_cta`:** the A/B test is closed and everyone now gets `buy_now`.\n- **`recommendations_v2`:** it's now on in Production as well as Development.\n- **Check after the change:** passed, so the live flag values match what the cleaned-up code assumes.\n- **Left as they were:** `search_placeholder` (still running, no clear winner yet), `dark_mode`, `payments_kill_switch`, and the `gift_cards` mismatch in `src/home.js:3`, where the code reads a flag that doesn't exist in Flagsmith.\n\nTo undo the Flagsmith changes, run `fh rollback 3407663a5dda`. The rollback script is in `.flag-hygiene/rollback-3407663a5dda.sh`.\n\nThe code changes are committed locally on `flag-hygiene/3407663a5dda` but not pushed. Want me to push it and open the PR?"
+  }
+ ],
+ "model": "claude-opus-5-5",
+ "total": {
+  "input_tokens": 24,
+  "cache_creation_input_tokens": 12976,
+  "cache_read_input_tokens": 200633,
+  "output_tokens": 2969
+ }
+}

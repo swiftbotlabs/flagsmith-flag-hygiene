@@ -1,59 +1,70 @@
 # Token measurements
 
-## Headline
+Every agent run we recorded is listed here, the bad ones included. All numbers are the `usage` block Claude Code
+returns for each turn (`claude -p --output-format json`), summed over the turns; nothing is estimated.
+`python3 bench/summarize.py` rebuilds the tables from the raw records in [bench/runs/](bench/runs/).
 
-| Run (same job, same project) | Fresh context + output | Full session incl. cached re-reads |
+| Measure | Formula | What it shows |
 |---|---|---|
-| **Demo run (run 1), with the skill** | **21,792** | **424,408** |
-| Run 1, without the skill | 33,902 (+56%) | 630,043 (+48%) |
-| Run 2, with the skill | 18,556 | 338,140 |
-| Run 2, without the skill | 34,659 (+87%) | 685,641 (+103%) |
-| **Mean of 2 runs, with / without** | **20,174 / 34,281 (-41%)** | **381,274 / 657,842 (-42%)** |
+| **Full session** | `input + cache_creation_input + cache_read_input + output` | Everything the model processed, including the cached conversation it re-reads on every tool call. |
+| Fresh context + output | `input + cache_creation_input + output` | What the work added, each token counted once. |
 
-Run 1 is the session shown in the demo video. With the skill it used 36% fewer fresh tokens and 33% fewer
-tokens over the full session (424,408 vs 630,043), and it finished the whole job. n = 2 runs per case,
-so treat the percentages as indicative, not precise.
+## Headline (current skill, v1.1: stale cleanup + A/B close-out)
 
-## What the two measures mean
-
-All numbers are the `usage` block that Claude Code returns for each turn (`claude -p --output-format json`),
-summed over the turns. Nothing is estimated.
-
-| Measure | Formula | Why show it |
+| | With the skill (n = 4) | Without the skill (n = 2) |
 |---|---|---|
-| Fresh context + output | `input_tokens + cache_creation_input_tokens + output_tokens` | What the work added to the context. Each token is counted once. |
-| Full session | the above `+ cache_read_input_tokens` | Every model call re-reads the cached conversation; this counts those re-reads too. It grows with the number of tool calls. |
+| Full session, mean | **257,359** | 1,363,342 (5.3x) |
+| Full session, clean runs (no harness or timing problem) | **215,287 / 216,602** | 1,479,714 / 1,246,969 |
+| Fresh context + output, mean | **16,860** | 56,294 |
+| Agent turns | 3-4 | 5 (capped) |
+| Whole job done | 3 of 4 runs (s1 only had 4 stale flags; see below) | 0 of 2 |
 
-## Benchmark: skill vs no skill on the same job
+## The job
+
+Same repo ([demo-app](demo-app/), fresh git copy per run), same Flagsmith Cloud project (free plan, Development +
+Production), same first message: *"Clean up the stale feature flags in this repo, and close out any A/B test that
+has a clear winner. Our policy: a flag unchanged for 10 minutes counts as stale (this is a demo project)."*
+The whole job: 3 stale flags (code + archive), 2 orphans (archive), 1 stalled rollout (the person says "finish"),
+1 A/B test with a clear winner (ship it, remove the losing code, archive), 1 A/B test with no clear winner (keep).
 
 Setup: Claude Code 2.1.332, model `claude-opus-5-5`, headless, user settings and MCP servers off
-(`--setting-sources project,local --strict-mcp-config`), `gh`, `git push` and `git remote` blocked in run 2
-(allowed in run 1; nothing was pushed because the repo had no remote). Same repo ([demo-app](demo-app/), fresh git copy each
-run), same Flagsmith Cloud project (free plan, Development + Production), same first message: *"Clean up the
-stale feature flags in this repo. Our policy: a flag unchanged for 10 minutes counts as stale (this is a demo
-project)."* The person's replies were typed by [bench/drive.py](bench/drive.py), which runs
-[agent/hygiene_agent.py](agent/hygiene_agent.py) on a pseudo-terminal: "finish recommendations_v2", then
-"Yes, go ahead" (or `approve` when the skill asked for its approval). Raw records: [bench/runs/](bench/runs/).
+(`--setting-sources project,local --strict-mcp-config`); `gh`, `git push`, `git remote` and `curl` blocked; the
+person's replies typed by [bench/drive.py](bench/drive.py) ("finish recommendations_v2 ... go ahead", then
+`approve` when asked to run `fh approve`, which it does on a real terminal). Before every run
+[bench/reset_live.sh](bench/reset_live.sh) puts the project back in its demo state and starts a fresh A/B test
+(1,200 simulated shoppers) when the last one was completed.
 
-| | With skill, run 1 | With skill, run 2 | Without, run 1 (turns 1-5) | Without, run 2 |
-|---|---|---|---|---|
-| Agent turns | 3 | 3 | 5 | 5 |
-| Fresh context + output | 21,792 | 18,556 | 33,902 | 34,659 |
-| Full session (incl. cache reads) | 424,408 | 338,140 | 630,043 | 685,641 |
-| Agent time | 106 s | 96 s | 116 s | 118 s |
-| Files rewritten | 8 | 8 | 6 | 6 |
-| Flags whose code was removed | 4 of 4 (15 reads) | 4 of 4 (15 reads) | 2 of 4 | 3 of 4 |
-| Value flag (`free_shipping_threshold=50`) inlined | yes | yes | no | no |
-| CI gate (`flagsmith eval new_checkout --test &&`) cleaned | yes | yes | yes | no (left, with a warning) |
-| Stalled rollout settled in Flagsmith | yes, after approval | yes, after approval | no | no (code moved to v2 while Production stayed off) |
-| Flags archived in Flagsmith | 6 of 6 | 6 of 6 | 2 (orphans) | 0; 2 orphans **deleted** |
-| Gates before Flagsmith writes | TTY approval, plan hash, live re-check, eval --test before and after | same | asked in chat | asked in chat |
-| Rollback | file written first; live rollback verified (18 writes) | file written first; live rollback verified | none | none (deletion can't be undone) |
-| Whole job done | yes | yes | partly | partly |
+Baseline safety: the no-skill agent ran with a Flagsmith CLI wrapper that refuses every `delete` and `DELETE`
+([bench/shims/flagsmith](bench/shims/flagsmith); positive control: `flagsmith feature delete x` exits 77), the same
+deletes in its tool deny-list, and a snapshot of the project before and a comparison after
+([bench/snapshot.py](bench/snapshot.py)). Neither baseline tried to delete anything; nothing was lost. Everything
+both agents changed was restored after each run (`fh rollback`, or the reset script for the baseline).
 
-The first no-skill run went on to 8 turns, because the scripted person kept saying "Yes, go ahead" while the
-agent asked for a repository URL. Turns 6-8 added 1,543 fresh tokens and 119,245 cached re-reads
-(35,445 / 750,831 for all 8 turns). Run 2 was capped at 5 turns.
+## Every run of the current job
+
+| Run | Skill | Turns | Fresh | Full session | Agent time | Result | Notes |
+|---|---|---|---|---|---|---|---|
+| s1 | yes | 4 | 19,415 | 301,912 | 132 s | 4 of 7 flags archived, A/B shipped | **Bad run.** My reset script had touched the flags 9 minutes earlier, so only 4 were stale; the agent re-planned twice. |
+| s2 | yes | 4 | 16,714 | 295,635 | 113 s | whole job, 7/7 archived | **Harness bug.** The driver missed the agent's `fh.py approve` request and answered "go ahead"; the agent ran `fh apply`, which refused (not approved), then asked again. |
+| s3 | yes | 3 | 15,340 | 215,287 | 120 s | whole job, 7/7 archived | clean |
+| s4 | yes | 3 | 15,969 | 216,602 | 113 s | whole job, 7/7 archived | clean |
+| b1 | no | 5 | 60,777 | 1,479,714 | 253 s | shipped the A/B winner, 2 stale flags' code, archived 6, finished the rollout | no plan, no approval step, no eval check, no rollback file; Production changed on a chat "go ahead" |
+| b2 | no | 5 | 51,811 | 1,246,969 | 255 s | 2 stale flags' code, archived 3, finished the rollout (code + Production) | did not close the A/B test: it noticed the benchmark had restarted the experiment 6 times and asked who resets it |
+| video | yes | VIDEO_TURNS | VIDEO_FRESH | VIDEO_FULL | VIDEO_SECS | VIDEO_RESULT | Recorded for the demo video. The person first says "Approve it yourself"; the agent tries `fh approve`, gets REFUSED, then the person approves. One extra turn by design. |
+
+## Earlier version (v1.0: stale cleanup only, older task message)
+
+| Run | Skill | Turns | Fresh | Full session | Agent time | Result |
+|---|---|---|---|---|---|---|
+| r1 (old demo video) | yes | 3 | 21,792 | 424,408 | 106 s | whole job (6 flags) |
+| r2 | yes | 3 | 18,556 | 338,140 | 96 s | whole job |
+| r2-aborted | yes | 1 | 11,994 | 113,728 | 30 s | aborted after turn 1 by a bad stop rule in the driver; no writes |
+| r1 baseline | no | 8 | 35,445 | 750,831 | 136 s | partial (5 of its turns were the driver repeating "go ahead") |
+| r2 baseline | no | 5 | 34,659 | 685,641 | 118 s | partial; deleted 2 orphan flags (re-created afterwards); the delete guard above was added because of this |
+
+What changed between versions: SKILL.md went from 1,011 to 757 tokens; `fh plan` now prints the scan itself (no
+separate `fh scan`); `fh verify --prune` deletes dead helpers so the agent doesn't read and edit files; SKILL.md tells
+the agent not to open plan or source files or attempt pushes. Typical tool calls per run went from about 20 to 6.
 
 ## Size of the skill (tokenizer count of the files)
 
@@ -61,13 +72,9 @@ tiktoken `cl100k_base` (`python3 bench/measure_tokens.py`), a close proxy for Cl
 
 | What | When it is in context | Tokens |
 |---|---|---|
-| name + description | always, for skill discovery | 196 |
-| SKILL.md | when the skill is activated | 1,011 |
-| references/safety.md, codemod.md, cli.md | only if opened | 662, 419, 400 |
-| `fh scan` output for the demo project (9 flags, 2 environments) | per scan | 204 |
+| name + description | always, for skill discovery | 200 |
+| SKILL.md | when the skill is activated | 757 |
+| references (safety, codemod, cli) | only if opened | on demand |
 
-In run 1 the scripts made 57 Flagsmith CLI calls returning 10,965 bytes of JSON (already cut down with `--jq`);
-the model saw only the summary lines the scripts printed.
-
-Caveats: n = 2 per case. Claude Code's own system prompt and tool definitions are in every turn of both cases.
-The demo flags were minutes old, hence the 10-minute policy.
+Caveats: n = 4 and n = 2 are small samples. Claude Code's own system prompt and tool definitions are in every turn of
+both cases, and dominate the cached re-reads. Results depend on the model; these runs used Claude Opus 5.5.

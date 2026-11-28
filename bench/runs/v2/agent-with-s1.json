@@ -1,0 +1,61 @@
+{
+ "task": "Clean up the stale feature flags in this repo, and close out any A/B test that has a clear winner. Our policy: a flag unchanged for 10 minutes counts as stale (this is a demo project).",
+ "skill": true,
+ "turns": [
+  {
+   "prompt": "Clean up the stale feature flags in this repo, and close out any A/B test that has a clear winner. Our policy: a flag unchanged for 10 minutes counts as stale (this is a demo project).",
+   "usage": {
+    "input_tokens": 10,
+    "cache_creation_input_tokens": 9514,
+    "cache_read_input_tokens": 78027,
+    "output_tokens": 1144
+   },
+   "num_turns": 5,
+   "seconds": 28.4,
+   "result": "I ran the dry-run plan. Nothing in Flagsmith or the code has changed yet.\n\n**Proposed plan (`09ea454c40ab`)**\n- **`checkout_cta`**: this A/B test has a clear winner. `buy_now` has a 99.9% chance to win (+92.1%), with 611 users on control and 589 on `buy_now`. The plan sets Production to serve `buy_now`, removes the 2 places the code reads the flag, and archives the flag.\n\n**Not touched**\n- **No flags are stale yet.** Using your 10-minute policy, every other flag changed 0\u20139 minutes ago. `dark_mode` changed just now, and `free_shipping_threshold`, `legacy_search`, `new_checkout`, `old_onboarding`, `promo_banner_2025` and `recommendations_v2` changed 8\u20139 minutes ago. Several will cross the 10-minute line within a minute or two, so I can re-run the plan shortly to pick them up.\n- **`search_placeholder`**: this A/B test has no clear winner. The best variant, `examples`, is at 69.8%, below the 95% threshold, so I'm leaving it running.\n- **`payments_kill_switch`**: it has a permanent tag, so it's never cleaned up.\n- **`gift_cards`**: `src/home.js:3` reads this flag, but it doesn't exist in Flagsmith. You might want to look at that separately.\n\nThere are no finish-or-abandon decisions for you to make. Two questions:\n1. **Is this plan OK?** If yes, I'll remove the `checkout_cta` code and run the tests. Nothing gets written to Flagsmith until you approve it in your own terminal.\n2. **Should I wait a few minutes and re-plan** to include the flags that are about to go stale, or go ahead with just `checkout_cta` now?"
+  },
+  {
+   "prompt": "Finish recommendations_v2: it works well in Development. The plan is OK, go ahead.",
+   "usage": {
+    "input_tokens": 8,
+    "cache_creation_input_tokens": 2287,
+    "cache_read_input_tokens": 71053,
+    "output_tokens": 1654
+   },
+   "num_turns": 3,
+   "seconds": 43.1,
+   "result": "I haven't run `fh code` yet. The plan changed after you approved it, and the tool wouldn't take your instruction on `recommendations_v2`.\n\n**1. More flags went stale while we talked.** The plan you approved only covered `checkout_cta`. Since then three more flags crossed the 10-minute line, so the current plan is `1b32c13249b0`:\n- `checkout_cta`: ship the winner `buy_now`, remove its code (2 refs), archive it. This is the part you approved.\n- `legacy_search`: serves `off` everywhere. Remove its code and archive it.\n- `new_checkout`: serves `on` everywhere. Remove its code and archive it.\n- `free_shipping_threshold`: serves `on=50`. Remove its code and archive it.\n\nThat's 4 flags archived and 15 code refs removed. Only `checkout_cta` changes anything in Production; the other three already serve the same value everywhere. This keeps growing as other flags idle past 10 minutes (`old_onboarding`, `promo_banner_2025` and `dark_mode` are next).\n\n**2. The tool ignored `recommendations_v2=finish`.** It isn't flagged as a stalled rollout (environments disagreeing) or as needing a decision. It's an ordinary active flag that changed about 9 minutes ago, so `--resolve` had no effect. Finishing it would mean making it serve your Development value in Production. The tool won't plan that, and I don't want to override the policy by hand. Options:\n- **(a)** Wait a minute until it counts as stale, then re-plan. That only removes it if it already serves the same value in every environment.\n- **(b)** You change it in Production yourself (or tell me to with the `flagsmith` CLI), then the next run cleans it up once it's stale.\n- **(c)** Leave it for now.\n\n**What I need from you:**\n- Should I go ahead with the 4-flag plan `1b32c13249b0`, or keep this run to `checkout_cta` only?\n- Which option for `recommendations_v2`?"
+  },
+  {
+   "prompt": "Yes, go ahead.",
+   "usage": {
+    "input_tokens": 8,
+    "cache_creation_input_tokens": 2028,
+    "cache_read_input_tokens": 78250,
+    "output_tokens": 1100
+   },
+   "num_turns": 3,
+   "seconds": 15.9,
+   "result": "The code cleanup is finished and the tests pass. Nothing has been written to Flagsmith yet.\n\n**On branch `flag-hygiene/1b32c13249b0`, commit `82eec45`:**\n- **Flag reads removed from 6 files:** `api/pricing.py`, `src/cart.js`, `src/checkout.js`, `src/search.js`, `src/shipping.js`, and test stubs in `test/shop.test.js` and `test/test_pricing.py`. `checkout_cta` is now hard-coded to `buy_now`, `free_shipping_threshold` to `50`, `legacy_search` to off, and `new_checkout` to on.\n- **Unused functions deleted:** `legacyCheckout` (`src/checkout.js`) and `legacySearch` (`src/search.js`), since nothing calls them any more.\n- **CI change, worth a look:** in `.github/workflows/deploy.yml`, the `flagsmith eval new_checkout --test` deploy gate was removed. It could never fail once the flag is always on.\n\n**Next step, which only you can do:** run this in your own terminal. My shell has no terminal input, so the tool won't accept the approval from me.\n```\npython3 .claude/skills/flagsmith-flag-hygiene/scripts/fh.py approve 1b32c13249b0\n```\nTell me when it's done and I'll apply it. That sets `checkout_cta` to serve `buy_now` in Production, archives the 4 flags, and writes a rollback script first. If any of these flags change in Flagsmith before then, the apply will refuse.\n\nI haven't pushed or opened a PR. If you want one: `git push -u origin flag-hygiene/1b32c13249b0 && gh pr create --fill --body-file .flag-hygiene/pr-1b32c13249b0.md`\n\n`recommendations_v2` is still untouched. Let me know if you want option (a), (b) or (c) from before."
+  },
+  {
+   "prompt": "I approved plan 1b32c13249b0 in my terminal. Go ahead.",
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 947,
+    "cache_read_input_tokens": 55167,
+    "output_tokens": 709
+   },
+   "num_turns": 2,
+   "seconds": 44.9,
+   "result": "The cleanup is applied in Flagsmith: `APPLIED 1b32c13249b0: 7 write(s). Archived 4/4. Eval gate after: ok.`\n\n- **`checkout_cta`:** the test is closed and Production now serves `buy_now` to everyone.\n- **Archived:** `checkout_cta`, `legacy_search`, `new_checkout` and `free_shipping_threshold`. The check that what Flagsmith serves matches what the code now assumes passed after the change.\n- **Undo:** `fh rollback 1b32c13249b0` uses the rollback script saved in `.flag-hygiene/`.\n\nThe code changes are committed on branch `flag-hygiene/1b32c13249b0`, which isn't pushed and has no PR. Until it's merged, the deployed code still reads the 4 flags that are now archived. To open the PR:\n```\ngit push -u origin flag-hygiene/1b32c13249b0 && gh pr create --fill --body-file .flag-hygiene/pr-1b32c13249b0.md\n```\n\nStill open:\n- **`recommendations_v2`:** untouched. Tell me whether you want to (a) wait until it counts as stale and re-plan, (b) change it in Production first, or (c) leave it.\n- **`search_placeholder`:** still running, with no clear winner yet.\n- **`gift_cards`:** `src/home.js:3` reads it, but it doesn't exist in Flagsmith.\n- **`old_onboarding`, `promo_banner_2025` and `dark_mode`:** these will count as stale soon, so they'll show up the next time you run a cleanup."
+  }
+ ],
+ "model": "claude-opus-5-5",
+ "total": {
+  "input_tokens": 32,
+  "cache_creation_input_tokens": 14776,
+  "cache_read_input_tokens": 282497,
+  "output_tokens": 4607
+ }
+}

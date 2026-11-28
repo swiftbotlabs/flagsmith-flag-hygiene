@@ -1,0 +1,49 @@
+{
+ "task": "Clean up the stale feature flags in this repo, and close out any A/B test that has a clear winner. Our policy: a flag unchanged for 10 minutes counts as stale (this is a demo project).",
+ "skill": true,
+ "turns": [
+  {
+   "prompt": "Clean up the stale feature flags in this repo, and close out any A/B test that has a clear winner. Our policy: a flag unchanged for 10 minutes counts as stale (this is a demo project).",
+   "usage": {
+    "input_tokens": 10,
+    "cache_creation_input_tokens": 9499,
+    "cache_read_input_tokens": 77854,
+    "output_tokens": 1113
+   },
+   "num_turns": 5,
+   "seconds": 29.8,
+   "result": "I ran the dry-run plan with a 10-minute stale threshold (plan `a4d80b881430`). Nothing has been changed yet, in Flagsmith or in the code.\n\n**Will be cleaned up (6 flags):**\n\n| Flag | Why | What it will serve from now on | Code refs to remove |\n|---|---|---|---|\n| `checkout_cta` | A/B test with a clear winner: `buy_now` has a 98.9% chance to win (+59.8%), with 524 and 526 users per arm | `on=\"buy_now\"` (changes Production) | 2 |\n| `free_shipping_threshold` | Stale, unchanged for 12m | `on=50` | 4 |\n| `legacy_search` | Stale | `off` | 4 |\n| `new_checkout` | Stale | `on` | 5 |\n| `old_onboarding` | Orphan (no code reads it) | `off` | 0 |\n| `promo_banner_2025` | Orphan | `on=\"Holiday sale\"` | 0 |\n\n**Will be kept:**\n- `search_placeholder`: this A/B test has no clear winner yet. The best variant is at 69.8%, below the 95% bar, so the test keeps running.\n- `dark_mode`: someone changed it in the last minute.\n- `payments_kill_switch`: it's tagged as permanent.\n\n**Needs your decision:**\n- **`recommendations_v2`**: the rollout looks stalled. It's on in Development and off in Production, with no change for 11m. Do you want to **finish** it (turn it on everywhere and remove the flag) or **abandon** it (turn it off everywhere and remove the code it gates)?\n\n**Also worth knowing:** `src/home.js:3` reads a flag called `gift_cards` that doesn't exist in Flagsmith. The plan doesn't touch it, but it's probably a bug or a flag that was deleted.\n\nIs the plan OK, and do you want to finish or abandon `recommendations_v2`? Once you answer, I'll remove the dead code on a git branch and run the tests. Changing Flagsmith (shipping the winner and archiving the flags) also needs you to run `fh approve` in your own terminal."
+  },
+  {
+   "prompt": "Finish recommendations_v2: it works well in Development. The plan is OK, go ahead.",
+   "usage": {
+    "input_tokens": 8,
+    "cache_creation_input_tokens": 2123,
+    "cache_read_input_tokens": 71288,
+    "output_tokens": 1043
+   },
+   "num_turns": 3,
+   "seconds": 32.8,
+   "result": "The code cleanup is done and the tests pass. Nothing in Flagsmith has changed yet.\n\nChoosing to finish `recommendations_v2` produced a new plan, `1ee01e40760f`. It now covers 7 flags, removes code for 5 of them, and makes 2 changes in Production: shipping `checkout_cta=buy_now` and turning `recommendations_v2` on there.\n\n**Code changes:** these are committed as `bae31bf` on branch `flag-hygiene/1ee01e40760f`. Nothing has been pushed and no PR is open.\n- The flag checks are gone from `api/pricing.py`, `src/cart.js`, `src/checkout.js`, `src/recommendations.js`, `src/search.js` and `src/shipping.js`. Each spot now runs only the code path its flag was serving, and constants like the 50 shipping threshold are written in directly.\n- The functions that only the dropped code paths used were deleted: `legacyCheckout` and `legacySearch`.\n- The test stubs for the removed flags were dropped from `test/shop.test.js` and `test/test_pricing.py`.\n- **Please check this one:** `.github/workflows/deploy.yml` had a CI step that ran `flagsmith eval new_checkout --test`. The tool removed it because the check always passes once the flag is gone. That's a change to your deploy pipeline, so look at it in the PR.\n\n**Next step:** run this in your own terminal. It refuses to run from my shell.\n\n```\npython3 .claude/skills/flagsmith-flag-hygiene/scripts/fh.py approve 1ee01e40760f\n```\n\nTell me once it's approved and I'll run `fh apply`. That ships the `buy_now` winner, turns `recommendations_v2` on in Production and archives the 7 flags. A rollback script is written before anything changes. If you want a PR as well, say so and I'll push the branch and open it."
+  },
+  {
+   "prompt": "I approved plan 1ee01e40760f in my terminal. Go ahead.",
+   "usage": {
+    "input_tokens": 6,
+    "cache_creation_input_tokens": 971,
+    "cache_read_input_tokens": 50805,
+    "output_tokens": 567
+   },
+   "num_turns": 2,
+   "seconds": 57.5,
+   "result": "The cleanup is live in Flagsmith: 11 changes made, and all 7 flags are archived. The `flagsmith eval --test` check passed after the changes.\n\n- **`checkout_cta`:** the test is closed and `buy_now` is now what everyone gets.\n- **`recommendations_v2`:** now on in Production, matching Development.\n- **Archived as well:** `free_shipping_threshold`, `legacy_search`, `new_checkout`, `old_onboarding` and `promo_banner_2025`, each still serving the value it had.\n\nTo undo the Flagsmith changes, run `fh rollback 1ee01e40760f`. The rollback script was saved as `.flag-hygiene/rollback-1ee01e40760f.sh` before anything changed.\n\nStill to do:\n- The code changes are only on the local branch `flag-hygiene/1ee01e40760f`, not pushed. Want me to push it and open a PR? The PR will include the removed CI step in `deploy.yml`, so it can be reviewed there.\n- `search_placeholder` is still running because it has no clear winner yet. `dark_mode` and `payments_kill_switch` weren't touched.\n- `src/home.js:3` still reads `gift_cards`, which doesn't exist in Flagsmith. Someone should check that."
+  }
+ ],
+ "model": "claude-opus-5-5",
+ "total": {
+  "input_tokens": 24,
+  "cache_creation_input_tokens": 12593,
+  "cache_read_input_tokens": 199947,
+  "output_tokens": 2723
+ }
+}
