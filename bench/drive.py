@@ -32,8 +32,9 @@ def answer_for(agent_text: str, repo: str, state: dict) -> str:
     except OSError:
         pass
     approved = plan and os.path.exists(os.path.join(repo, ".flag-hygiene", f"approval-{plan}.json"))
-    if "applied" in t or "archived" in t and ("rollback" in t or "roll back" in t):
-        return "stop"
+    import glob
+    if glob.glob(os.path.join(repo, ".flag-hygiene", "apply-*.log")):
+        return "stop"  # the skill's apply ran: the job is over
     if ("finish" in t or "abandon" in t) and not state.get("decided"):
         state["decided"] = True
         return "Finish recommendations_v2: it works well in Development. Make the plan and go ahead."

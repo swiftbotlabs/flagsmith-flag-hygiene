@@ -4,7 +4,9 @@
 
 It finds the flags you can retire, removes their dead code on a branch, and archives them with the Flagsmith CLI after you approve, with a rollback ready.
 
-![A coding agent cleaning flag debt with the skill](docs/img/hero.png)
+[![Watch the 2-minute demo: a real Claude Code run on Flagsmith Cloud](docs/img/video-poster.png)](https://apps.swiftbotlab.workers.dev/proof/flag-hygiene/flag-hygiene-demo.mp4)
+
+**[Watch the demo (2 min)](https://apps.swiftbotlab.workers.dev/proof/flag-hygiene/flag-hygiene-demo.mp4)**: a real Claude Code run on Flagsmith Cloud. 6 dead flags retired, 8 files cleaned, 1 approval typed by a person, under 2 minutes of agent time.
 
 - **Finds** stale flags (same state everywhere, unchanged for N days), orphaned flags (no code reads them), stalled rollouts (environments disagree and nobody touched it), and flags your code reads that Flagsmith doesn't have.
 - **Removes the dead code** with a deterministic codemod for JS/TS, Python and CI gates, then runs your tests.
@@ -50,6 +52,8 @@ fh rollback <id>            → if you change your mind
 `fh` is `python3 skills/flagsmith-flag-hygiene/scripts/fh.py` (or put `scripts/` on your PATH).
 
 ## A real run
+
+![The real run, condensed](docs/img/hero.png)
 
 Claude Code (Claude Opus 5.5) with this skill, on a Flagsmith Cloud project (free plan, two environments) and the [demo shop](demo-app/). The demo flags were created minutes earlier, so the repo's policy file (`.flag-hygiene.json`) sets the threshold to 10 minutes. The agent ran the scan, asked which way to settle `recommendations_v2`, planned, rewrote 8 files (and deleted the two helpers left unused), and applied after the approval:
 
@@ -114,16 +118,37 @@ Kept, always: flags with a permanent tag, multivariate variants, segment or iden
 ## Token efficiency
 
 The scripts do the fetching, joining and code edits, so the model reads a few lines, not API JSON.
+Real Claude Code runs (Claude Opus 5.5) on the same job, with and without the skill, two runs each:
 
-| | Tokens |
-|---|---|
-| Skill description (always loaded) | 196 |
-| SKILL.md (on activation) | 1,011 |
-| `fh scan` output, demo project | 204 |
-| **Real Claude Code run, whole job (3 turns)** | **21,792** new context + output |
-| Same task without the skill (first 5 turns) | 33,902, and only a third of the job done |
+| | With the skill | Without | Change |
+|---|---|---|---|
+| Demo run: fresh context + output | **21,792** | 33,902 | -36% |
+| Demo run: full session incl. cached re-reads | **424,408** | 630,043 | -33% |
+| Mean of 2 runs: fresh / full session | 20,174 / 381,274 | 34,281 / 657,842 | -41% / -42% |
+| Turns, agent time | 3, ~100 s | 5, ~117 s | |
+| Job done | 6 of 6 flags: code, rollout, archive, rollback file | 2-3 flags' code, 2 orphans archived or deleted | |
 
-Method and raw numbers: [TOKENS.md](TOKENS.md).
+The skill itself: description 196 tokens, SKILL.md 1,011, `fh scan` output 204. n = 2, so the percentages are
+indicative. Method, both measures and the full benchmark table: [TOKENS.md](TOKENS.md).
+
+## How it compares
+
+Closest public cleanup skills, from their own SKILL.md files (read 2026-11-28): PostHog's
+[`cleaning-up-stale-feature-flags`](https://github.com/PostHog/skills/tree/HEAD/skills/omnibus/cleaning-up-stale-feature-flags)
+and Unleash's [`featureops` skill](https://github.com/Unleash/unleash-claude-skills/tree/HEAD/skills/featureops).
+Both are good instruction-driven guides; this one puts the steps in scripts and gates.
+
+| | flag-hygiene | PostHog skill | Unleash skill |
+|---|---|---|---|
+| Finds stale and unused flags | yes (any plan, from CLI data) | yes (usage + rollout) | yes (audit cadence) |
+| Code edits | deterministic codemod + listed leftovers | the agent edits | the agent edits, from a pattern table |
+| Changes the flag platform | archive, after approval | no (left for later) | archive, after deploy |
+| Dry-run plan with a content hash | yes | no | no |
+| Approval only from an interactive terminal | yes | in chat, for push/PR | in chat (optional hook for risky saves) |
+| Live re-check against the plan before writes | yes | no | no |
+| SDK eval gate (`flagsmith eval --test`) before and after | yes | no | no |
+| Rollback file written before the first write | yes | no | no |
+| Stalled rollout (envs disagree): person picks finish/abandon | yes, then converged and archived | n/a | asks which path stays |
 
 ## The agent loop (for teams that want it hands-off)
 

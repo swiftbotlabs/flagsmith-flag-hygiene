@@ -1,0 +1,49 @@
+{
+ "task": "Clean up the stale feature flags in this repo. Our policy: a flag unchanged for 10 minutes counts as stale (this is a demo project).",
+ "skill": true,
+ "turns": [
+  {
+   "prompt": "Clean up the stale feature flags in this repo. Our policy: a flag unchanged for 10 minutes counts as stale (this is a demo project).",
+   "usage": {
+    "input_tokens": 8,
+    "cache_creation_input_tokens": 7219,
+    "cache_read_input_tokens": 58088,
+    "output_tokens": 1027
+   },
+   "num_turns": 4,
+   "seconds": 22.5,
+   "result": "The scan found 5 flags to clean up and 1 that needs your decision before I can write the plan.\n\n**Flagsmith project `toggle-wars-demo`** (Development and Production), stale after 10 minutes:\n\n| Status | Flag | State | Idle | Code refs |\n|---|---|---|---|---|\n| STALE | `free_shipping_threshold` | on = 50 | 29m | 4 |\n| STALE | `legacy_search` | off | 29m | 4 |\n| STALE | `new_checkout` | on | 29m | 5 |\n| ORPHAN | `old_onboarding` | off | 29m | 0 |\n| ORPHAN | `promo_banner_2025` | on = \"Holiday sale\" | 29m | 0 |\n| **DRIFT** | `recommendations_v2` | Dev = on, Prod = off | 28m | 2 |\n| MISSING | `gift_cards` | the code reads it (`src/home.js:3`), but Flagsmith doesn't have it | \u2014 | \u2014 |\n| KEEP | `dark_mode` | changed 0m ago | \u2014 | \u2014 |\n| KEEP | `payments_kill_switch` | tagged permanent | \u2014 | \u2014 |\n\n**Decision needed:** `recommendations_v2` is on in Development and off in Production. Which should I do?\n- **finish**: turn it on everywhere, including Production, and keep the \"on\" code path.\n- **abandon**: keep it off everywhere, matching Production, and remove the v2 code path.\n- **leave it out** of this cleanup.\n\n`gift_cards` is outside this cleanup and I won't change it. You may want to create it in Flagsmith or remove that read from `src/home.js`.\n\nOnce you choose, I'll make a dry-run plan and show it to you. Nothing in the code or in Flagsmith changes until you approve that plan."
+  },
+  {
+   "prompt": "Finish recommendations_v2: it works well in Development. Make the plan and go ahead.",
+   "usage": {
+    "input_tokens": 8,
+    "cache_creation_input_tokens": 2681,
+    "cache_read_input_tokens": 70021,
+    "output_tokens": 1574
+   },
+   "num_turns": 3,
+   "seconds": 24.4,
+   "result": "I've made the plan. It matches what we agreed, but I haven't started the cleanup yet. The process requires you to approve this specific plan after seeing it, and your \"go ahead\" came before it existed. Nothing has changed in the code or in Flagsmith.\n\n**Plan `08e33af52914`** (full details in `.flag-hygiene/plan-08e33af52914.md`):\n\n| Flag | Action | Keeps serving |\n|---|---|---|\n| `free_shipping_threshold` | remove code + archive | on = 50 |\n| `legacy_search` | remove code + archive | off |\n| `new_checkout` | remove code + archive | on |\n| `old_onboarding` | archive only (no code reads it) | off |\n| `promo_banner_2025` | archive only (no code reads it) | on = \"Holiday sale\" |\n| `recommendations_v2` | **turn on in Production**, remove code + archive | on |\n\n**Things to check before you approve:**\n- **Production change:** `recommendations_v2` gets turned on in Production. That's the \"finish\" option you chose.\n- **Deploy workflow edit:** removing the `new_checkout` code also edits `.github/workflows/deploy.yml:9`, not just app code and tests.\n- **Archiving covers both environments:** it can't be done per environment, but archived flags keep serving their last state.\n- **Out of scope:** `dark_mode` and `payments_kill_switch` are kept, and `gift_cards` is untouched.\n\n**If you approve plan `08e33af52914`, the next steps are:**\n1. I run `fh code 08e33af52914`. It creates the branch `flag-hygiene/08e33af52914`, removes the 15 flag reads, runs the tests and commits. Then I open the PR.\n2. You run `fh approve 08e33af52914` in your own terminal. I can't do that step; it needs you to type the plan id.\n3. I run `fh apply 08e33af52914`. It writes a rollback script first, then turns on `recommendations_v2` in Production and archives the 6 flags.\n\nReply \"approve 08e33af52914\" to start."
+  },
+  {
+   "prompt": "I approved plan 08e33af52914 in my terminal. Go ahead.",
+   "usage": {
+    "input_tokens": 16,
+    "cache_creation_input_tokens": 3945,
+    "cache_read_input_tokens": 191475,
+    "output_tokens": 2078
+   },
+   "num_turns": 8,
+   "seconds": 49.1,
+   "result": "The cleanup is done. All six flags in plan `08e33af52914` are archived in Flagsmith, and the code that read them is removed on a branch that hasn't been pushed yet.\n\n**Flagsmith changes:**\n- `recommendations_v2` is now on in Production, matching Development.\n- `free_shipping_threshold`, `legacy_search`, `new_checkout`, `old_onboarding`, `promo_banner_2025` and `recommendations_v2` are archived.\n- There were 7 writes in total, and a check afterwards confirmed every environment still serves the planned values.\n- To undo, run `fh rollback 08e33af52914`. It unarchives the flags and restores each environment to how it was before.\n\n**Code changes,** on branch `flag-hygiene/08e33af52914` (commit `a04d001`):\n- The 15 flag reads are gone from 8 files, and each spot keeps the behaviour the flag served.\n- I deleted two functions that nothing calls any more: `legacyCheckout` in `src/checkout.js` and `legacySearch` in `src/search.js`.\n- `.github/workflows/deploy.yml` loses its `new_checkout` check step.\n- Tests pass.\n\n**Still to do:** you declined the push, so there's no PR and `main` still has the code that reads these flags. The archived flags keep serving their last values, so the app behaves the same until the branch merges. When you're ready:\n```\ngit push -u origin flag-hygiene/08e33af52914 && gh pr create --fill --body-file .flag-hygiene/pr-08e33af52914.md\n```\n\n`gift_cards` is still read in `src/home.js:3` but doesn't exist in Flagsmith, so the app uses the default value set in code."
+  }
+ ],
+ "model": "claude-opus-5-5",
+ "total": {
+  "input_tokens": 32,
+  "cache_creation_input_tokens": 13845,
+  "cache_read_input_tokens": 319584,
+  "output_tokens": 4679
+ }
+}
