@@ -1,0 +1,24 @@
+{
+  "_comment": "Flags for the acme-shop demo. tests/mock_flagsmith.py serves them; tests/seed_live.py creates them in a real Flagsmith project. age_days only applies to the mock (a real project can't backdate changes).",
+  "project": "acme-shop",
+  "environments": ["Development", "Staging", "Production"],
+  "tags": [{"label": "permanent", "is_permanent": true}],
+  "features": [
+    {"name": "new_checkout", "description": "One-page checkout rollout (done in Q2)", "age_days": 96,
+     "states": {"*": {"enabled": true, "value": null}}},
+    {"name": "legacy_search", "description": "Old keyword search, replaced by fuzzy search", "age_days": 120,
+     "states": {"*": {"enabled": false, "value": null}}},
+    {"name": "free_shipping_threshold", "description": "Basket total for free shipping", "age_days": 80,
+     "states": {"*": {"enabled": true, "value": 50}}},
+    {"name": "promo_banner_2025", "description": "Holiday 2025 banner", "age_days": 330,
+     "states": {"*": {"enabled": true, "value": "Holiday sale"}}},
+    {"name": "old_onboarding", "description": "Onboarding v1", "age_days": 200,
+     "states": {"*": {"enabled": false, "value": null}}},
+    {"name": "recommendations_v2", "description": "New recommendation model", "age_days": 64,
+     "states": {"*": {"enabled": true, "value": null}, "Production": {"enabled": false, "value": null}}},
+    {"name": "dark_mode", "description": "Dark theme rollout", "age_days": 2,
+     "states": {"*": {"enabled": true, "value": null}, "Production": {"enabled": false, "value": null}}},
+    {"name": "payments_kill_switch", "description": "Turns card payments off in an incident", "age_days": 400,
+     "tags": ["permanent"], "states": {"*": {"enabled": true, "value": null}}}
+  ]
+}

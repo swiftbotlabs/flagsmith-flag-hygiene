@@ -1,0 +1,9 @@
+name: deploy
+on: { push: { branches: [main] } }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Flagsmith/setup-cli@v1
+      - run: flagsmith eval new_checkout --test && ./scripts/deploy-checkout.sh

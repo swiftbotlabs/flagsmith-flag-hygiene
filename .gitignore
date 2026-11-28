@@ -1,0 +1,8 @@
+.secrets/
+*.env
+.env*
+__pycache__/
+*.pyc
+node_modules/
+.flag-hygiene/
+/tmp/
