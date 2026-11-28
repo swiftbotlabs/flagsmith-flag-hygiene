@@ -51,10 +51,35 @@ fh rollback <id>            → if you change your mind
 
 ## A real run
 
-Against a Flagsmith Cloud project (two environments) and the [demo shop](demo-app/) in this repo:
+Claude Code (Claude Opus 5.5) with this skill, on a Flagsmith Cloud project (free plan, two environments) and the [demo shop](demo-app/). The demo flags were created minutes earlier, so the repo's policy file (`.flag-hygiene.json`) sets the threshold to 10 minutes. The agent ran the scan, asked which way to settle `recommendations_v2`, planned, rewrote 8 files (and deleted the two helpers left unused), and applied after the approval:
 
 ```text
-RUN_OUTPUT_PLACEHOLDER
+$ fh scan
+toggle-wars-demo · 2 envs (Development,Production) · 8 flags · stale after 10m
+STALE   free_shipping_threshold  on=50      idle 11m   refs 4
+STALE   legacy_search            off        idle 11m   refs 4
+STALE   new_checkout             on         idle 11m   refs 5
+ORPHAN  old_onboarding           off        idle 10m   refs 0
+ORPHAN  promo_banner_2025        on="Holiday sale" idle 11m   refs 0
+DRIFT   recommendations_v2       Dev=on Pro=off  idle 10m refs 2
+MISSING gift_cards               read in code, not in Flagsmith: src/home.js:3
+KEEP    dark_mode                active: changed 0m ago
+KEEP    payments_kill_switch     permanent tag
+NEXT fh plan --resolve recommendations_v2=finish|abandon
+
+$ fh approve 08e33af52914          # the person, in their own terminal
+Plan 08e33af52914 for project toggle-wars-demo will run these Flagsmith writes:
+  flagsmith flag update recommendations_v2 --project 56903 -e <prod> --enable --yes
+  flagsmith feature update free_shipping_threshold --project 56903 --archive
+  ...  (5 more archives)
+Production flag changes: 1. Archives: 6 (project-wide).
+Type the plan id to approve, anything else to cancel: 08e33af52914
+
+$ fh apply 08e33af52914
+APPLIED 08e33af52914: 7 write(s). Archived 6/6. Eval gate after: ok. Rollback: fh rollback 08e33af52914
+
+$ fh rollback 08e33af52914
+ROLLED BACK 08e33af52914: 18 write(s). All flags match the pre-apply snapshot.
 ```
 
 ## How it uses Flagsmith
@@ -88,7 +113,15 @@ Kept, always: flags with a permanent tag, multivariate variants, segment or iden
 
 ## Token efficiency
 
-TOKENS_PLACEHOLDER
+The scripts do the fetching, joining and code edits, so the model reads a few lines, not API JSON.
+
+| | Tokens |
+|---|---|
+| Skill description (always loaded) | 196 |
+| SKILL.md (on activation) | 1,011 |
+| `fh scan` output, demo project | 204 |
+| **Real Claude Code run, whole job (3 turns)** | **21,792** new context + output |
+| Same task without the skill (first 5 turns) | 33,902, and only a third of the job done |
 
 Method and raw numbers: [TOKENS.md](TOKENS.md).
 

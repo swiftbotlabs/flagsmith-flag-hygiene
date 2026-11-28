@@ -49,6 +49,8 @@ def agent_turn(repo: str, prompt: str, session: str | None, model: str | None, t
            "--strict-mcp-config", "--allowedTools", *TOOLS]
     if model:
         cmd += ["--model", model]
+    if os.environ.get("FH_AGENT_DISALLOW"):
+        cmd += ["--disallowedTools", *os.environ["FH_AGENT_DISALLOW"].split()]
     if session:
         cmd += ["--resume", session]
     t0 = time.time()
