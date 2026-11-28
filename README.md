@@ -9,6 +9,7 @@ It finds the flags you can retire, removes their dead code on a branch, and arch
 **[Watch the demo (2 min)](https://apps.swiftbotlab.workers.dev/proof/flag-hygiene/flag-hygiene-demo.mp4)**: a real Claude Code run on Flagsmith Cloud. 6 dead flags retired, 8 files cleaned, 1 approval typed by a person, under 2 minutes of agent time.
 
 - **Finds** stale flags (same state everywhere, unchanged for N days), orphaned flags (no code reads them), stalled rollouts (environments disagree and nobody touched it), and flags your code reads that Flagsmith doesn't have.
+- **Closes A/B tests.** Reads Flagsmith Experimentation's result and ships a variant only when it clearly won (>= 95% chance to win, >= 100 users per arm). No clear winner: the test keeps running. It never picks one.
 - **Removes the dead code** with a deterministic codemod for JS/TS, Python and CI gates, then runs your tests.
 - **Stops and asks.** Flagsmith writes need `fh approve <id>`, typed by a person in a terminal. The agent can't do it.
 - **Undoable.** A rollback file restores every flag and environment value it changed.
@@ -85,6 +86,31 @@ APPLIED 08e33af52914: 7 write(s). Archived 6/6. Eval gate after: ok. Rollback: f
 $ fh rollback 08e33af52914
 ROLLED BACK 08e33af52914: 18 write(s). All flags match the pre-apply snapshot.
 ```
+
+## A/B tests: ship the winner, retire the loser
+
+The demo shop runs two real A/B tests on Flagsmith Cloud, set up with the CLI the way Flagsmith's coding-agent
+guide does it ([tests/seed_experiment.py](tests/seed_experiment.py)): a multivariate flag with a keyed variant, an
+occurrence metric, a 50/50 experiment on 100% of identities. Traffic is simulated (allowed by the hackathon):
+1,200 shoppers per test through the official Python SDK, `get_experiment_flag` for the exposure and `track_event`
+for the conversion ([tests/simulate_traffic.py](tests/simulate_traffic.py)).
+
+| Test | Hypothesis | Simulated truth | Flagsmith's result | Skill |
+|---|---|---|---|---|
+| `checkout_cta`: "Checkout" vs "Buy now" | "Buy now" gets more shoppers to click through to checkout | 10% vs 16% | `buy_now` 97.8% chance to win, +39.8% (766 / 822 users) | ships `buy_now` (re-runs of this test for the benchmark: 98.2-99.8%) |
+| `search_placeholder`: "Search" vs example queries | examples get more searches | 20% vs 20% | `examples` 69.8% (794 / 747) | keeps it running |
+
+After the person's approval, `fh apply` completes the experiment with the winner, serves the winning value in every
+environment with the variant weight at 0, checks it with `flagsmith eval --identity ... --test`, and archives the
+flag. The codemod keeps the winner's branch:
+
+```diff
+- return flags.getExperimentFlag('checkout_cta', user.id).value === 'buy_now' ? 'Buy now' : 'Checkout';
++ return 'Buy now';
+```
+
+Asking the skill to ship `search_placeholder` anyway (`--resolve search_placeholder=examples`) is refused.
+Tests cover the rule both ways: 96% ships, 94% doesn't, too few users or a failed sample-ratio check doesn't.
 
 ## How it uses Flagsmith
 

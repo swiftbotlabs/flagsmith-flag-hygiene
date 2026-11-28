@@ -57,6 +57,11 @@ def main():
         if found:
             print(f"{x['flag']}: experiment {found['id']} already running")
             continue
+        # back to control everywhere before a new run (a finished run leaves the winner served, maybe archived)
+        fs("feature", "update", x["flag"], "--unarchive", check=False)
+        for k in envs.values():
+            fs("flag", "update", x["flag"], "-e", k, "--enable", "--value", "control", "--type", "string",
+               "--weight", f"{x['variant']}=0", "--yes")
         runs = sum(1 for e in exps if e["f"] == x["flag"])
         name = x["name"] if not runs else f"{x['name']} (run {runs + 1})"
         metrics = json.loads(fs("api", f"api/v1/environments/{key}/experiment-metrics/",
