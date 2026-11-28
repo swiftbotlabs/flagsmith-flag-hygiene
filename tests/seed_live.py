@@ -35,6 +35,8 @@ def main():
                      "-F", f"project={pid}", jq=".id")
             tags[t["label"]] = int(out)
     for f in seed["features"]:
+        if f.get("variants"):
+            continue  # A/B tests: tests/seed_experiment.py
         base = f["states"]["*"]
         if f["name"] not in existing:
             args = ["feature", "create", f["name"], "--description", f.get("description", "")]

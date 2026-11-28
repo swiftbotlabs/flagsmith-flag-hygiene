@@ -52,18 +52,27 @@ class State:
                               "project": 101, "color": "#3d4db6", "type": "NONE", "is_system_tag": False})
         self.features = []
         self.states = {}  # (env_id, feature_id) -> state
+        self.experiments = []
         fs_id = 5000
+        opt_id = 7000
         for i, f in enumerate(seed["features"]):
             fid = 401 + i
             age = dt.timedelta(days=float(f.get("age_days", 0)))
             created = self.now - age - dt.timedelta(days=1)
             tag_ids = [t["id"] for t in self.tags if t["label"] in f.get("tags", [])]
             base = f["states"].get("*", {"enabled": False, "value": None})
+            opts = []
+            for v in f.get("variants", []):
+                opt_id += 1
+                opts.append({"id": opt_id, "key": v["key"], "type": "unicode", "string_value": v["value"],
+                             "integer_value": None, "boolean_value": None, "default_percentage_allocation": 0,
+                             "feature": fid})
             self.features.append({
-                "id": fid, "name": f["name"], "type": "STANDARD", "description": f.get("description", ""),
+                "id": fid, "name": f["name"], "type": "MULTIVARIATE" if opts else "STANDARD",
+                "description": f.get("description", ""),
                 "initial_value": None if base.get("value") is None else str(base.get("value")),
                 "default_enabled": bool(base.get("enabled")), "is_archived": False, "tags": tag_ids,
-                "created_date": _iso(created), "multivariate_options": [], "project": 101,
+                "created_date": _iso(created), "multivariate_options": opts, "project": 101,
                 "code_references_counts": [],
             })
             for env in self.envs:
@@ -73,7 +82,16 @@ class State:
                     "id": fs_id, "feature": fid, "environment": env["id"], "enabled": bool(st.get("enabled")),
                     "feature_state_value": st.get("value"), "identity": None, "feature_segment": None,
                     "created_at": _iso(created), "updated_at": _iso(self.now - age),
+                    "weights": {o["id"]: 0.0 for o in opts},
                 }
+            x = f.get("experiment")
+            if x:
+                env = next(e for e in self.envs if e["name"] == x["env"])
+                self.experiments.append({
+                    "id": 900 + len(self.experiments) + 1, "name": x["name"], "status": x.get("status", "running"),
+                    "env": env["id"], "feature": fid, "hypothesis": x.get("hypothesis", ""),
+                    "rollout_decision": None, "rollout_variant": None, "results": x.get("results"),
+                    "srm": x.get("srm"), "split": {o["id"]: 50.0 for o in opts}})
 
     # helpers -------------------------------------------------------------
     def env_by_key(self, key):
@@ -85,9 +103,35 @@ class State:
     def feature(self, fid):
         return next((f for f in self.features if f["id"] == fid), None)
 
+    def running_exp(self, env_id, fid):
+        return next((x for x in self.experiments if x["env"] == env_id and x["feature"] == fid
+                     and x["status"] == "running"), None)
+
+    def served_value(self, env_id, f, identity=None):
+        """What an SDK gets: an identity in a running experiment, or with a 100% variant weight, gets that variant."""
+        st = self.states[(env_id, f["id"])]
+        if identity:
+            x = self.running_exp(env_id, f["id"])
+            weights = x["split"] if x else st["weights"]
+            bucket = sum(map(ord, identity + f["name"])) % 100
+            acc = 0.0
+            for o in f["multivariate_options"]:
+                acc += weights.get(o["id"], 0.0)
+                if bucket < acc:
+                    return o["string_value"]
+        return st["feature_state_value"]
+
+    def exp_view(self, x):
+        f = self.feature(x["feature"])
+        return {"id": x["id"], "name": x["name"], "status": x["status"], "hypothesis": x["hypothesis"],
+                "rollout_decision": x["rollout_decision"], "rollout_variant": x["rollout_variant"],
+                "feature": {"id": f["id"], "name": f["name"], "type": f["type"],
+                            "multivariate_options": f["multivariate_options"]},
+                "metrics": [{"metric": 1, "metric_name": "conversions"}]}
+
     def feature_view(self, f, env_id=None):
         out = dict(f)
-        out["num_segment_overrides"] = 0
+        out["num_segment_overrides"] = 1 if env_id is not None and self.running_exp(env_id, f["id"]) else 0
         out["num_identity_overrides"] = 0
         out["lifecycle_stage"] = ""
         if env_id is not None:
@@ -145,9 +189,21 @@ def make_handler(state: State):
                 out = []
                 for f in state.features:
                     st = state.states[(env["id"], f["id"])]
-                    out.append({"id": st["id"], "feature": {"id": f["id"], "name": f["name"], "type": "STANDARD"},
+                    out.append({"id": st["id"], "feature": {"id": f["id"], "name": f["name"], "type": f["type"]},
                                 "enabled": st["enabled"], "feature_state_value": st["feature_state_value"]})
                 return self._send(200, out)
+            if p.startswith("/api/v1/identities/"):
+                env = state.env_by_key(self.headers.get("X-Environment-Key", ""))
+                if not env:
+                    return self._send(401, {"detail": "Invalid environment key"})
+                body = self._body() if method == "POST" else {}
+                ident = (body or {}).get("identifier") or q.get("identifier") or "anon"
+                flags = []
+                for f in state.features:
+                    st = state.states[(env["id"], f["id"])]
+                    flags.append({"id": st["id"], "feature": {"id": f["id"], "name": f["name"], "type": f["type"]},
+                                  "enabled": st["enabled"], "feature_state_value": state.served_value(env["id"], f, ident)})
+                return self._send(200, {"identifier": ident, "flags": flags, "traits": []})
             if not self._authed():
                 return self._send(401, {"detail": "Invalid API key"})
             if p == "/api/v1/auth/users/me/":
@@ -169,12 +225,61 @@ def make_handler(state: State):
                 env = state.env_by_key(m.group(1))
                 if not env:
                     return self._send(404, {"detail": "Not found."})
-                rows = [dict(v) for (eid, _), v in sorted(state.states.items()) if eid == env["id"]]
+                rows = [{k: v for k, v in r.items() if k != "weights"} for (eid, _), r in sorted(state.states.items())
+                        if eid == env["id"]]
                 if "feature" in q:
                     rows = [r for r in rows if str(r["feature"]) == q["feature"]]
                 if q.get("anyIdentity"):
                     rows = []
                 return self._send(200, page(rows))
+            m = re.fullmatch(r"/api/v1/environments/([A-Za-z0-9]+)/experiments/(?:(\d+)/(results/|complete/)?)?", p)
+            if m:
+                env = state.env_by_key(m.group(1))
+                if not env:
+                    return self._send(404, {"detail": "Not found."})
+                if not m.group(2):
+                    return self._send(200, page([state.exp_view(x) for x in state.experiments if x["env"] == env["id"]]))
+                x = next((x for x in state.experiments if x["id"] == int(m.group(2)) and x["env"] == env["id"]), None)
+                if not x:
+                    return self._send(404, {"detail": "Not found."})
+                if m.group(3) == "results/":
+                    r = x["results"]
+                    if not r:
+                        return self._send(200, {"results": None})
+                    inf = {k: {"chance_to_win": v["chance"], "lift": v.get("lift", 0)} for k, v in r.items() if "chance" in v}
+                    return self._send(200, {"results": {"as_of": _iso(state.now), "payload": {
+                        "srm_p_value": x["srm"], "metrics": [{"metric_id": 1, "inference": inf,
+                                                              "variants": {k: {"n": v["n"]} for k, v in r.items()}}]}}})
+                if m.group(3) == "complete/" and method == "POST":
+                    body = self._body() or {}
+                    with state.lock:
+                        if x["status"] != "running":
+                            return self._send(400, {"detail": "experiment is not running"})
+                        x["status"], x["rollout_decision"] = "completed", body.get("rollout_decision")
+                        x["rollout_variant"] = body.get("rollout_variant")
+                        st = state.states[(env["id"], x["feature"])]
+                        for oid in st["weights"]:
+                            st["weights"][oid] = 100.0 if oid == x["rollout_variant"] else 0.0
+                        state.writes.append({"op": "experiment_complete", "experiment": x["id"], "body": body})
+                    return self._send(200, state.exp_view(x))
+                return self._send(200, state.exp_view(x))
+            if p == "/api/v1/features/featurestates/":
+                env = state.env_by_id(int(q.get("environment", 0)))
+                st = state.states.get((env["id"], int(q.get("feature", 0)))) if env else None
+                if not st:
+                    return self._send(200, page([]))
+                row = dict(st)
+                row["multivariate_feature_state_values"] = [
+                    {"id": 8000 + oid, "multivariate_feature_option": oid, "percentage_allocation": w}
+                    for oid, w in st["weights"].items()]
+                row.pop("weights", None)
+                v = row["feature_state_value"]
+                row["feature_state_value"] = {
+                    "type": "int" if isinstance(v, int) and not isinstance(v, bool) else "bool" if isinstance(v, bool) else "unicode",
+                    "string_value": v if isinstance(v, str) else None,
+                    "integer_value": v if isinstance(v, int) and not isinstance(v, bool) else None,
+                    "boolean_value": v if isinstance(v, bool) else None}
+                return self._send(200, page([row]))
             if p == f"/api/v1/projects/{state.project['id']}/tags/":
                 return self._send(200, page(state.tags))
             if p == f"/api/v1/projects/{state.project['id']}/features/":
@@ -214,6 +319,9 @@ def make_handler(state: State):
                 with state.lock:
                     if "enabled" in d:
                         st["enabled"] = bool(d["enabled"])
+                    for vw in d.get("variants") or []:
+                        if vw.get("id") in st["weights"]:
+                            st["weights"][vw["id"]] = float(vw.get("weight", 0))
                     if "value" in d and d["value"] is not None:
                         v = d["value"]
                         st["feature_state_value"] = {"integer": int, "boolean": lambda s: s == "true"}.get(
@@ -224,7 +332,7 @@ def make_handler(state: State):
                 vt = "integer" if isinstance(val, int) and not isinstance(val, bool) else \
                      "boolean" if isinstance(val, bool) else "string"
                 return self._send(200, {"environment_default": {
-                    "enabled": st["enabled"], "variants": [],
+                    "enabled": st["enabled"], "variants": [{"id": k, "weight": w} for k, w in st["weights"].items()],
                     "value": None if val is None else {"type": vt, "value": str(val).lower() if isinstance(val, bool) else str(val)}},
                     "segment_overrides": []})
             return self._send(404, {"detail": f"mock: no route for {method} {p}"})

@@ -29,6 +29,12 @@ class PricingTest(unittest.TestCase):
     def test_search_mode(self):
         self.assertEqual(pricing.search_mode(Flags()), "fuzzy")
 
+    def test_button_label(self):
+        class Client:
+            def get_experiment_flag(self, name, identifier):
+                return type("F", (), {"value": "control"})()
+        self.assertIn(pricing.checkout_button_label(Client(), "u1"), ("Buy now", "Checkout"))
+
     def test_shipping(self):
         self.assertEqual(pricing.free_shipping_over(Flags()), 50)
 

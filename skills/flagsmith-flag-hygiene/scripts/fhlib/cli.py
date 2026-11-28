@@ -28,6 +28,20 @@ class CliError(RuntimeError):
         super().__init__(f"flagsmith {' '.join(args[:3])} failed (exit {rc}): {redact(err)[:400]}")
 
 
+def is_write(args: list[str]) -> bool:
+    if tuple(args[:2]) in WRITE_SUBCOMMANDS:
+        return True
+    if args[:1] == ["api"]:
+        for i, a in enumerate(args):
+            if a in ("-F", "-f", "--field", "--raw-field", "--input") or a.startswith(("--field=", "--raw-field=")):
+                return True
+            if a in ("-X", "--method") and i + 1 < len(args) and args[i + 1].upper() != "GET":
+                return True
+            if a.startswith(("-X", "--method=")) and a not in ("-X",) and not a.upper().endswith("GET"):
+                return True
+    return False
+
+
 def redact(s: str) -> str:
     return KEYISH.sub("[redacted]", s or "")
 
@@ -54,7 +68,7 @@ def _log(args, rc, nbytes, dt):
 def run(args: list[str], jq: str | None = None, check: bool = True, timeout: int = 60,
         allow_write: bool = False) -> tuple[int, str]:
     """Run `flagsmith <args>`; returns (exit code, stdout)."""
-    if tuple(args[:2]) in WRITE_SUBCOMMANDS and not allow_write:
+    if is_write(args) and not allow_write:
         # Only apply.py/rollback.py may write, and only after their gates pass.
         raise PermissionError(f"refusing write `flagsmith {' '.join(args[:2])}` outside the gated apply path")
     cmd = [binary(), *args]

@@ -5,6 +5,7 @@ import { checkout } from '../src/checkout.js';
 import { search } from '../src/search.js';
 import { shippingCost } from '../src/shipping.js';
 import { recommend } from '../src/recommendations.js';
+import { checkoutButtonLabel } from '../src/cart.js';
 
 // What Flagsmith serves in Production today.
 const flags = makeFlags({
@@ -30,4 +31,8 @@ test('free shipping from 50', () => {
 
 test('recommendations answer', () => {
   assert.ok(recommend({ id: 1 }, flags).items.length > 0);
+});
+
+test('checkout button has a label', () => {
+  assert.ok(['Buy now', 'Checkout'].includes(checkoutButtonLabel({ id: 'u1' }, flags)));
 });

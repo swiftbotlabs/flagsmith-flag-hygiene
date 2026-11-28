@@ -267,14 +267,99 @@ def _drop_unreachable_js(src: str, p: int) -> tuple[str, bool]:
     return src[:p] + "\n" + tail_indent + src[i:], True
 
 
+MARK = "/*fh*/"
+LIT = r"""'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|-?\d+(?:\.\d+)?|true|false|null"""
+
+
+def _lit_value(tok: str):
+    if tok in ("true", "false"):
+        return tok == "true"
+    if tok == "null":
+        return None
+    if tok[0] in "'\"":
+        return tok[1:-1].replace("\\'", "'").replace('\\"', '"')
+    return float(tok)
+
+
+def _fold(src: str) -> str:
+    """Fold comparisons and negations that involve an inlined (marked) literal."""
+    pat1 = re.compile(re.escape(MARK) + r"(%s)\s*(===|!==|==|!=)\s*(%s)" % (LIT, LIT))
+    pat2 = re.compile(r"(%s)\s*(===|!==|==|!=)\s*" % LIT + re.escape(MARK) + r"(%s)" % LIT)
+    neg = re.compile(r"!\s*" + re.escape(MARK) + r"(true|false)\b")
+    for _ in range(50):
+        prev = src
+
+        def cmp(m):
+            eq = _lit_value(m.group(1)) == _lit_value(m.group(3))
+            return MARK + ("true" if eq == (m.group(2) in ("===", "==")) else "false")
+        src = pat1.sub(cmp, src)
+        src = pat2.sub(cmp, src)
+        src = neg.sub(lambda m: MARK + ("false" if m.group(1) == "true" else "true"), src)
+        src = re.sub(r"!\s*\(\s*" + re.escape(MARK) + r"(true|false)\s*\)",
+                     lambda m: MARK + ("false" if m.group(1) == "true" else "true"), src)
+        if src == prev:
+            return src
+    return src
+
+
+def _ternary_end(src: str, q: int):
+    """src[q] is the `?` of a ternary: return (colon, end) of its branches, or None."""
+    i, nest, colon = q + 1, 0, -1
+    while i < len(src):
+        ch = src[i]
+        if ch in "'\"`":
+            i = _skip_string(src, i)
+            continue
+        if ch in "([{":
+            k = match_close(src, i)
+            if k < 0:
+                return None
+            i = k + 1
+            continue
+        if ch == "?" and not src.startswith("??", i) and not src.startswith("?.", i):
+            nest += 1
+        elif ch == ":":
+            if nest == 0:
+                colon = i
+                break
+            nest -= 1
+        i += 1
+    if colon < 0:
+        return None
+    i = colon + 1
+    while i < len(src):
+        ch = src[i]
+        if ch in "'\"`":
+            i = _skip_string(src, i)
+            continue
+        if ch in "([{":
+            k = match_close(src, i)
+            if k < 0:
+                return None
+            i = k + 1
+            continue
+        if ch in ",;)]}" or (ch == "\n" and src[colon + 1:i].strip()):
+            break
+        i += 1
+    return colon, i
+
+
 def transform_js(src: str, flag: str, enabled: bool, value) -> tuple[str, list[str]]:
     notes: list[str] = []
-    lit = "true" if enabled else "false"
+    q = _first_quote(src)
     call = bool_call_re(flag)
-    # 1. if-statements whose condition reduces to a literal
-    guard = 0
-    while guard < 200:
-        guard += 1
+    vcall = value_call_re(flag)
+    xcall = re.compile(r"[A-Za-z_$][\w$.]*\.getExperimentFlag\(\s*%s\s*(?:,[^()]*)?\)\s*\??\.value" % _q(flag))
+    vlit = MARK + js_literal(value, q)
+    # 1. inline every read as a marked literal
+    src, n1 = re.subn(vcall.pattern + r"(\s*(\?\?|\|\|)\s*([\w.$]+|'[^']*'|\"[^\"]*\"))?", lambda m: vlit, src)
+    src, n2 = xcall.subn(lambda m: vlit, src)
+    src, n3 = call.subn(lambda m: MARK + ("true" if enabled else "false"), src)
+    if n1 + n2:
+        notes.append(f"inlined value {js_literal(value, q)} x{n1 + n2}")
+    src = _fold(src)
+    # 2. if-statements whose condition holds a marked literal
+    for _ in range(200):
         changed = False
         for m in re.finditer(r"\bif\s*\(", src):
             r = parse_if(src, m.start())
@@ -282,9 +367,9 @@ def transform_js(src: str, flag: str, enabled: bool, value) -> tuple[str, list[s
                 continue
             c0, c1 = r["cond"]
             cond = src[c0:c1]
-            if not call.search(cond):
+            if MARK not in cond:
                 continue
-            new_cond = _simplify_cond(call.sub(lit, cond))
+            new_cond = _simplify_cond(cond.replace(MARK, ""))
             if new_cond not in ("true", "false"):
                 src = src[:c0] + new_cond + src[c1:]
                 notes.append(f"condition simplified to `{new_cond[:40]}`")
@@ -296,9 +381,8 @@ def transform_js(src: str, flag: str, enabled: bool, value) -> tuple[str, list[s
                 ls = _line_start(src, r["start"])
                 le = src.find("\n", r["end"])
                 le = len(src) if le < 0 else le + 1
-                head, tail = src[:ls], src[le:]
                 if src[ls:r["start"]].strip() == "" and src[r["end"]:le].strip() == "":
-                    src = head + tail
+                    src = src[:ls] + src[le:]
                 else:
                     src = src[:r["start"]] + src[r["end"]:]
             else:
@@ -322,79 +406,26 @@ def transform_js(src: str, flag: str, enabled: bool, value) -> tuple[str, list[s
             break
         if not changed:
             break
-    # 2. ternaries
+    # 3. ternaries on a marked literal
+    tern = re.compile(re.escape(MARK) + r"(true|false)\s*\?(?![?.])")
     for _ in range(100):
-        m = None
-        for cand in call.finditer(src):
-            j = _skip_ws(src, cand.end())
-            if j < len(src) and src[j] == "?" and not src.startswith("??", j) and not src.startswith("?.", j):
-                m = cand
-                break
+        m = tern.search(src)
         if not m:
             break
-        start = m.start()
-        neg = False
-        k = start - 1
-        while k >= 0 and src[k] in " \t":
-            k -= 1
-        if k >= 0 and src[k] == "!":
-            neg, start = True, k
-        q = _skip_ws(src, m.end())
-        cons_s, depth, i, nest = q + 1, 0, q + 1, 0
-        colon = -1
-        while i < len(src):
-            ch = src[i]
-            if ch in "'\"`":
-                i = _skip_string(src, i)
-                continue
-            if ch in "([{":
-                i = match_close(src, i) + 1
-                if i <= 0:
-                    break
-                continue
-            if ch == "?" and not src.startswith("??", i) and not src.startswith("?.", i):
-                nest += 1
-            elif ch == ":":
-                if nest == 0:
-                    colon = i
-                    break
-                nest -= 1
-            i += 1
-        if colon < 0:
+        qpos = m.end() - 1
+        span = _ternary_end(src, qpos)
+        if not span:
             notes.append("ternary not understood; left as is")
             break
-        alt_s, i = colon + 1, colon + 1
-        while i < len(src):
-            ch = src[i]
-            if ch in "'\"`":
-                i = _skip_string(src, i)
-                continue
-            if ch in "([{":
-                i = match_close(src, i) + 1
-                if i <= 0:
-                    break
-                continue
-            if ch in ",;)]}" or (ch == "\n" and src[alt_s:i].strip()):
-                break
-            i += 1
-        take_cons = enabled != neg
-        kept = (src[cons_s:colon] if take_cons else src[alt_s:i]).strip()
-        src = src[:start] + kept + src[i:]
+        colon, end = span
+        kept = (src[qpos + 1:colon] if m.group(1) == "true" else src[colon + 1:end]).strip()
+        src = src[:m.start()] + kept + src[end:]
         notes.append("ternary resolved")
-    # 3. value reads (with an optional `?? default` / `|| default`)
-    vcall = value_call_re(flag)
-    q = _first_quote(src)
-    src, n = re.subn(vcall.pattern + r"(\s*(\?\?|\|\|)\s*([\w.$]+|'[^']*'|\"[^\"]*\"))?",
-                     lambda mm: js_literal(value, q), src)
-    if n:
-        notes.append(f"inlined value {js_literal(value, q)} x{n}")
-    # 4. leftover boolean reads become literals
-    def _neg(mm):
-        return "false" if enabled else "true"
-    src = re.sub(r"!\s*" + call.pattern, _neg, src)
-    src, n = call.subn(lit, src)
-    if n:
-        notes.append(f"inlined `{lit}` x{n}")
+    # 4. anything left keeps its literal
+    left = src.count(MARK)
+    src = src.replace(MARK, "")
+    if left and n3:
+        notes.append(f"inlined literal x{left}")
     # 5. object-literal stub entries (tests): `flag: true,` on a line of its own
     src, n = re.subn(r"(?m)^[ \t]*(?:%s|%s)\s*:\s*%s,?[ \t]*(?://[^\n]*)?\n" % (_q(flag), re.escape(flag), STUB_VALUE), "", src)
     if n:
@@ -403,15 +434,35 @@ def transform_js(src: str, flag: str, enabled: bool, value) -> tuple[str, list[s
 
 
 # --------------------------------------------------------------------------- Python
-def _py_flag_test(node, flag: str):
-    """Return True/False (negated?) when node is a flag read of `flag`, else None."""
-    neg = False
+def _py_is_read(node, flag: str, names) -> bool:
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in names
+            and node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value == flag)
+
+
+def _py_value_read(node, flag: str) -> bool:
+    if _py_is_read(node, flag, VALUE_CALLS):
+        return True
+    return (isinstance(node, ast.Attribute) and node.attr == "value"
+            and _py_is_read(node.value, flag, ("get_experiment_flag",)))
+
+
+def _py_static(node, flag: str, enabled: bool, value):
+    """True/False when `node` is decided by the flag's served state alone, else None."""
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-        neg, node = True, node.operand
-    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-            and node.func.attr in BOOL_CALLS and node.args
-            and isinstance(node.args[0], ast.Constant) and node.args[0].value == flag):
-        return neg
+        inner = _py_static(node.operand, flag, enabled, value)
+        return None if inner is None else not inner
+    if _py_is_read(node, flag, BOOL_CALLS):
+        return bool(enabled)
+    if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.ops[0], (ast.Eq, ast.NotEq)):
+        left, right = node.left, node.comparators[0]
+        if _py_value_read(left, flag) and isinstance(right, ast.Constant):
+            const = right.value
+        elif _py_value_read(right, flag) and isinstance(left, ast.Constant):
+            const = left.value
+        else:
+            return None
+        eq = value == const
+        return eq if isinstance(node.ops[0], ast.Eq) else not eq
     return None
 
 
@@ -448,17 +499,16 @@ def transform_py(src: str, flag: str, enabled: bool, value) -> tuple[str, list[s
             return src, notes
         target = None
         for node in ast.walk(tree):
-            if isinstance(node, ast.If) and _py_flag_test(node.test, flag) is not None:
+            if isinstance(node, ast.If) and _py_static(node.test, flag, enabled, value) is not None:
                 target = node
                 break
-            if isinstance(node, ast.IfExp) and _py_flag_test(node.test, flag) is not None:
+            if isinstance(node, ast.IfExp) and _py_static(node.test, flag, enabled, value) is not None:
                 target = node
                 break
         if target is None:
             break
         lines = src.split("\n")
-        neg = _py_flag_test(target.test, flag)
-        take_body = enabled != neg
+        take_body = _py_static(target.test, flag, enabled, value)
         if isinstance(target, ast.IfExp):
             kept = ast.get_source_segment(src, target.body if take_body else target.orelse)
             whole = ast.get_source_segment(src, target)
@@ -504,7 +554,8 @@ def transform_py(src: str, flag: str, enabled: bool, value) -> tuple[str, list[s
                 new = [base + "pass"]
         src = "\n".join(before + new + after)
         notes.append("if-block resolved")
-    vcall = re.compile(r"[A-Za-z_][\w.]*\.(?:%s)\(\s*%s\s*\)" % ("|".join(VALUE_CALLS), _q(flag)))
+    vcall = re.compile(r"[A-Za-z_][\w.]*\.(?:%s)\(\s*%s\s*\)|[A-Za-z_][\w.]*\.get_experiment_flag\(\s*%s[^()]*\)\.value"
+                       % ("|".join(VALUE_CALLS), _q(flag), _q(flag)))
     src, n = vcall.subn(py_literal(value), src)
     if n:
         notes.append(f"inlined value {py_literal(value)} x{n}")

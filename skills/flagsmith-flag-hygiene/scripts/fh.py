@@ -58,13 +58,13 @@ def do_scan(root: str, a) -> dict:
     return scan
 
 
-def print_scan(scan: dict):
+def print_scan(scan: dict, next_line: bool = True):
     env_names = [e["name"] for e in scan["envs"]]
     rows = scan["rows"]
     n = sum(1 for r in rows if r["verdict"] != "MISSING")
     print(f"{scan['project']['project']} · {len(env_names)} envs ({','.join(env_names)}) · {n} flags · "
           f"stale after {scan['stale_after']}")
-    order = {"STALE": 0, "ORPHAN": 1, "DRIFT": 2, "MISSING": 3, "KEEP": 4}
+    order = {"STALE": 0, "ORPHAN": 1, "EXPERIMENT": 2, "DRIFT": 3, "MISSING": 4, "KEEP": 5}
     w = max([len(r["flag"]) for r in rows] + [4])
     for r in sorted(rows, key=lambda r: (order[r["verdict"]], r["flag"])):
         v = r["verdict"]
@@ -76,12 +76,16 @@ def print_scan(scan: dict):
                     f"  idle {r['idle']} refs {len(r['refs'])}"
         elif v == "MISSING":
             extra = f"{r['why']}: {', '.join(r['refs'][:2])}"
+        elif v == "EXPERIMENT":
+            extra = f"{r['why']}  refs {len(r['refs'])}"
         else:
             extra = r["why"]
-        print(f"{v:<7} {r['flag']:<{w}}  {extra}")
+        print(f"{'A/B' if v == 'EXPERIMENT' else v:<7} {r['flag']:<{w}}  {extra}")
+    if not next_line:
+        return
     drift = [r["flag"] for r in rows if r["verdict"] == "DRIFT"]
     tip = f" --resolve {drift[0]}=finish|abandon" if drift else ""
-    if any(r["verdict"] in ("STALE", "ORPHAN", "DRIFT") for r in rows):
+    if any(r["verdict"] in ("STALE", "ORPHAN", "DRIFT", "EXPERIMENT") for r in rows):
         print(f"NEXT fh plan{tip}")
     else:
         print("NEXT nothing to clean")
@@ -99,6 +103,7 @@ def main(argv=None) -> int:
     p.add_argument("--resolve", action="append", default=[])
     p.add_argument("--stale-after")
     p.add_argument("--repo", action="append")
+    p.add_argument("--no-scan", action="store_true", help="don't repeat the scan lines")
     for name in ("approve", "apply", "rollback"):
         x = sub.add_parser(name)
         x.add_argument("id")
@@ -108,6 +113,8 @@ def main(argv=None) -> int:
         x = sub.add_parser(name)
         x.add_argument("id", nargs="?")
         x.add_argument("--test-cmd")
+        if name == "verify":
+            x.add_argument("--prune", action="store_true", help="delete the functions `fh code` listed as dead")
     a = ap.parse_args(argv)
     root = repo_root()
     cli.LOG_PATH = os.path.join(planmod.ws(root), "calls.log")
@@ -130,6 +137,8 @@ def main(argv=None) -> int:
             only = {x.strip() for x in a.only.split(",")} if a.only else None
             pl = planmod.build(scan, only, resolve)
             pj, pm = planmod.write(pl, root)
+            if not a.no_scan:
+                print_scan(scan, next_line=False)
             acts = pl["actions"]
             prod = sum(1 for x in acts for w in (x.get("converge") or {}).get("writes", []) if planmod.is_prod(w["env"]))
             print(f"PLAN {pl['id']}: archive {len(acts)} flag(s), remove code for "
@@ -138,7 +147,8 @@ def main(argv=None) -> int:
             for x in acts:
                 print(f"  {x['flag']}: {x['kind'].replace(',', '+')} -> serves {core.show_state(x['serve'])}")
             for d in pl["decide"]:
-                print(f"  DECIDE {d['flag']}: finish = {d['finish']}; abandon = {d['abandon']}")
+                print(f"  DECIDE {d['flag']}: finish = {d['finish']}; abandon = {d['abandon']} "
+                      f"(re-plan with --resolve {d['flag']}=finish|abandon)")
             print(f"Plan: {os.path.relpath(pm, root)}")
             if acts:
                 print(f"STOP. Show the user the plan and ask them to approve it. Flagsmith writes also need "
@@ -149,7 +159,7 @@ def main(argv=None) -> int:
         if a.cmd == "code":
             return codestep.code(root, a.id, a.test_cmd)
         if a.cmd == "verify":
-            return codestep.verify(root, a.id, a.test_cmd)
+            return codestep.verify(root, a.id, a.test_cmd, prune=a.prune)
         if a.cmd == "apply":
             return planmod.apply(root, a.id, a.dry_run)
         if a.cmd == "rollback":

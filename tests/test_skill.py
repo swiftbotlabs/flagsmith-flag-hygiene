@@ -275,8 +275,8 @@ class TestEndToEnd(Base):
         p = self.fh("code", pid)
         self.assertEqual(p.returncode, 10, p.stdout)          # dead helpers handed to the agent
         self.assertIn("legacyCheckout", p.stdout)
-        self._hand_edit()
-        p = self.fh("verify", pid, check=0)
+        p = self.fh("verify", pid, "--prune", check=0)       # deterministic removal of the dead helpers
+        self.assertIn("pruned legacyCheckout", p.stdout)
         self.assertIn("VERIFIED", p.stdout)
         branch = subprocess.run(["git", "-C", self.repo, "branch", "--show-current"], capture_output=True,
                                 text=True).stdout.strip()
@@ -286,11 +286,19 @@ class TestEndToEnd(Base):
         self.assertEqual(self.mock.state.writes, [])           # code step never writes to Flagsmith
         self.assertEqual(self.approve_via_tty(pid)[0], 0)
         p = self.fh("apply", pid, check=0)
-        self.assertIn("Archived 6/6", p.stdout)
+        self.assertIn("Archived 7/7", p.stdout)
         st = self.mock.state
         self.assertEqual({f["name"] for f in st.features if f["is_archived"]},
                          {"new_checkout", "legacy_search", "free_shipping_threshold", "promo_banner_2025",
-                          "old_onboarding", "recommendations_v2"})
+                          "old_onboarding", "recommendations_v2", "checkout_cta"})
+        # the A/B test: completed with the winner, winner served everywhere, variant weights at 0
+        x = next(x for x in st.experiments if x["name"] == "Checkout button copy")
+        self.assertEqual((x["status"], x["rollout_decision"]), ("completed", "variant"))
+        cta = next(f for f in st.features if f["name"] == "checkout_cta")
+        for e in st.envs:
+            self.assertEqual(st.states[(e["id"], cta["id"])]["feature_state_value"], "buy_now")
+            self.assertEqual(set(st.states[(e["id"], cta["id"])]["weights"].values()), {0.0})
+        self.assertEqual(next(x for x in st.experiments if x["name"] == "Search box placeholder")["status"], "running")
         prod = next(e for e in st.envs if e["name"] == "Production")
         fid = next(f["id"] for f in st.features if f["name"] == "recommendations_v2")
         self.assertTrue(st.states[(prod["id"], fid)]["enabled"])  # rollout finished in Production
@@ -299,13 +307,114 @@ class TestEndToEnd(Base):
         self.assertIn("match the pre-apply snapshot", p.stdout)
         self.assertFalse(any(f["is_archived"] for f in st.features))
         self.assertFalse(st.states[(prod["id"], fid)]["enabled"])
+        for e in st.envs:   # A/B flag back to its pre-apply value
+            self.assertEqual(st.states[(e["id"], cta["id"])]["feature_state_value"], "control")
         # dry-run of a fresh plan lists writes and sends none
         n = len(st.writes)
         self.fh("apply", pid, "--dry-run", check=0)
         self.assertEqual(len(st.writes), n)
 
 
+class TestExperiment(Base):
+    """A/B tests: ship only the winner Flagsmith's result supports; never pick one."""
+
+    def seed_with(self, **results):
+        with open(SEED) as fh:
+            seed = json.load(fh)
+        for f in seed["features"]:
+            if f["name"] in results:
+                f["experiment"]["results"], f["experiment"]["srm"] = results[f["name"]]
+        path = os.path.join(tempfile.mkdtemp(prefix="fh-seed-"), "seed.json")
+        with open(path, "w") as fh:
+            json.dump(seed, fh)
+        self.mock.__exit__(None, None, None)
+        self.mock = MockFlagsmith(path).__enter__()
+
+    def test_clear_winner_is_planned(self):
+        self.fh("plan", "--resolve", "recommendations_v2=finish", check=0)
+        plan = json.load(open(os.path.join(self.repo, ".flag-hygiene", f"plan-{self.plan_id()}.json")))
+        acts = {a["flag"]: a for a in plan["actions"]}
+        self.assertEqual(acts["checkout_cta"]["conclude"]["winner"], "buy_now")
+        self.assertEqual(acts["checkout_cta"]["serve"]["value"], "buy_now")
+        self.assertNotIn("search_placeholder", acts)
+        self.assertIn("no clear winner", next(k["why"] for k in plan["keep"] if k["flag"] == "search_placeholder"))
+
+    def test_no_clear_winner_is_refused_never_picked(self):
+        p = self.fh("plan", "--resolve", "search_placeholder=examples", check=4)
+        self.assertIn("never picks", p.stdout)
+        p = self.fh("plan", "--only", "search_placeholder", check=0)
+        self.assertIn("archive 0 flag(s)", p.stdout)
+        self.assertEqual(self.mock.state.writes, [])
+
+    def test_threshold_positive_control(self):
+        # 96% passes the 95% rule ...
+        self.seed_with(search_placeholder=({"examples": {"chance": 0.96, "lift": 0.1, "n": 500},
+                                            "control": {"n": 510}}, None))
+        rows = self.scan_rows()
+        self.assertIn("examples wins 96.0%", rows["search_placeholder"]["why"])
+
+    def test_threshold_negative_control(self):
+        # ... 94% does not; too few users and a broken split don't either
+        self.seed_with(search_placeholder=({"examples": {"chance": 0.94, "lift": 0.1, "n": 500},
+                                            "control": {"n": 510}}, None),
+                       checkout_cta=({"buy_now": {"chance": 0.99, "lift": 0.4, "n": 40}, "control": {"n": 38}}, None))
+        rows = self.scan_rows()
+        self.assertIn("no clear winner", rows["search_placeholder"]["why"])
+        self.assertIn("not enough users", rows["checkout_cta"]["why"])
+        self.seed_with(checkout_cta=({"buy_now": {"chance": 0.99, "lift": 0.4, "n": 900}, "control": {"n": 600}}, 0.0001))
+        self.assertIn("sample ratio mismatch", self.scan_rows()["checkout_cta"]["why"])
+
+    def test_result_change_after_plan_refused(self):
+        pid = self._plan()
+        self.assertEqual(self.approve_via_tty(pid)[0], 0)
+        self.fh("code", pid)
+        self.fh("verify", pid, "--prune", check=0)
+        x = next(x for x in self.mock.state.experiments if x["name"] == "Checkout button copy")
+        x["results"]["buy_now"]["chance"] = 0.80
+        p = self.fh("apply", pid, check=4)
+        self.assertIn("result changed", p.stdout)
+        self.assertEqual(self.mock.state.writes, [])
+
+
+class TestDecideUnit(unittest.TestCase):
+    def exp(self, inf, n, srm=None):
+        return {"options": [{"k": "b", "v": "b", "id": 1}],
+                "result": {"srm": srm, "m": {"inf": inf, "lift": {k: 0 for k in inf}, "n": n}}}
+
+    def test_rules(self):
+        self.assertEqual(core.decide_winner(self.exp({"b": 0.97}, {"b": 200, "control": 200}))["winner"], "b")
+        self.assertEqual(core.decide_winner(self.exp({"b": 0.03}, {"b": 200, "control": 200}))["winner"], "control")
+        self.assertIsNone(core.decide_winner(self.exp({"b": 0.5}, {"b": 200, "control": 200}))["winner"])
+        self.assertIsNone(core.decide_winner(self.exp({"b": 0.99}, {"b": 99, "control": 200}))["winner"])
+        self.assertIsNone(core.decide_winner(self.exp({"b": 0.99}, {"b": 200, "control": 200}, srm=0.001))["winner"])
+        self.assertIsNone(core.decide_winner({"options": [], "result": None})["winner"])
+
+    def test_write_guard(self):
+        from fhlib import cli
+        self.assertTrue(cli.is_write(["api", "x/", "-F", "a=1"]))
+        self.assertTrue(cli.is_write(["api", "x/", "-X", "DELETE"]))
+        self.assertFalse(cli.is_write(["api", "x/"]))
+        with self.assertRaises(PermissionError):
+            cli.run(["api", "api/v1/environments/x/experiments/1/complete/", "-F", "rollout_decision=control"])
+
+
 class TestCodemod(unittest.TestCase):
+    def test_js_experiment_ternary_and_if(self):
+        src = ("const l = flags.getExperimentFlag('cta', u.id).value === 'buy_now' ? 'Buy now' : 'Checkout';\n"
+               "if (flags.getExperimentFlag('cta', u.id).value !== 'buy_now') {\n  old();\n}\nnext();\n")
+        out, _ = codemod.transform("x.js", src, "cta", True, "buy_now")
+        self.assertEqual(out, "const l = 'Buy now';\nnext();\n")
+        out, _ = codemod.transform("x.js", src, "cta", True, "control")
+        self.assertEqual(out, "const l = 'Checkout';\nold();\nnext();\n")
+
+    def test_py_experiment_compare(self):
+        src = ("def label(c, u):\n    if c.get_experiment_flag(\"cta\", identifier=u).value == \"buy_now\":\n"
+               "        return \"Buy now\"\n    return \"Checkout\"\n")
+        out, _ = codemod.transform("x.py", src, "cta", True, "buy_now")
+        self.assertEqual(out, "def label(c, u):\n    return \"Buy now\"\n")
+        out, _ = codemod.transform("x.py", src, "cta", True, "control")
+        self.assertEqual(out, "def label(c, u):\n    return \"Checkout\"\n")
+
     def test_js_if_else_keeps_on_branch(self):
         src = "function f(flags) {\n  if (flags.isFeatureEnabled('a')) {\n    return 1;\n  } else {\n    return 2;\n  }\n}\n"
         out, _ = codemod.transform("x.js", src, "a", True, None)

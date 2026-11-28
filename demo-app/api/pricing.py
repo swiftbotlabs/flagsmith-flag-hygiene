@@ -15,3 +15,10 @@ def search_mode(flags):
 
 def free_shipping_over(flags):
     return flags.get_feature_value("free_shipping_threshold")
+
+
+def checkout_button_label(client, user_id):
+    """A/B test "Checkout button copy", server-rendered pages."""
+    if client.get_experiment_flag("checkout_cta", identifier=user_id).value == "buy_now":
+        return "Buy now"
+    return "Checkout"

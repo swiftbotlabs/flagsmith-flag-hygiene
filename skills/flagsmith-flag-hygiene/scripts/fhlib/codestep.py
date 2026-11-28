@@ -1,6 +1,7 @@
 """The code half: a git branch that removes the dead flag code, verified and committed."""
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -132,7 +133,7 @@ def code(root: str, pid: str | None, test_cmd: str | None) -> int:
 def _finish(root: str, plan: dict, rec: dict, tail: str) -> int:
     pid = plan["id"]
     if rec["leftovers"] or rec["unused"]:
-        print("EDIT BY HAND, then run `fh verify %s`:" % pid)
+        print("EDIT BY HAND, then run `fh verify %s` (`--prune` deletes the dead functions for you):" % pid)
         for l in rec["leftovers"]:
             print(f"  ref  {l}")
         for u in rec["unused"]:
@@ -157,13 +158,53 @@ def _finish(root: str, plan: dict, rec: dict, tail: str) -> int:
     return 0
 
 
-def verify(root: str, pid: str | None, test_cmd: str | None) -> int:
+def prune_function(path: str, name: str) -> bool:
+    """Delete one top-level function definition (JS/TS function declaration or Python def)."""
+    src = open(path).read()
+    if path.endswith(".py"):
+        tree = ast.parse(src)
+        node = next((n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and n.name == name), None)
+        if not node:
+            return False
+        lines = src.split("\n")
+        start = (node.decorator_list[0].lineno if node.decorator_list else node.lineno) - 1
+        end = node.end_lineno
+        while end < len(lines) and not lines[end].strip() and end - node.end_lineno < 2:
+            end += 1
+        new = "\n".join(lines[:start] + lines[end:])
+    else:
+        m = re.search(r"(?m)^(?:export\s+)?(?:async\s+)?function\s+%s\s*\(" % re.escape(name), src)
+        if not m:
+            return False
+        brace = src.find("{", src.find(")", m.end()))
+        close = codemod.match_close(src, brace) if brace >= 0 else -1
+        if close < 0:
+            return False
+        end = close + 1
+        while end < len(src) and src[end] in " \t":
+            end += 1
+        if src[end:end + 1] == "\n":
+            end += 1
+        if src[end:end + 1] == "\n":
+            end += 1
+        new = src[:m.start()] + src[end:]
+    open(path, "w").write(new)
+    return True
+
+
+def verify(root: str, pid: str | None, test_cmd: str | None, prune: bool = False) -> int:
     plan, _ = load(root, pid)
     p = os.path.join(ws(root), f"code-{plan['id']}.json")
     try:
         rec = json.load(open(p))
     except (OSError, ValueError):
         raise SystemExit(f"run `fh code {plan['id']}` first")
+    if prune:
+        for u in rec.get("unused", []):
+            m = re.match(r"(\S+) \((.+?)\)", u)
+            if m and _word_count(root, m.group(1)) == 1 and prune_function(os.path.join(root, m.group(2)), m.group(1)):
+                print(f"pruned {m.group(1)} ({m.group(2)})")
     rec["leftovers"] = leftovers(root, plan)
     rec["unused"] = [u for u in rec.get("unused", []) if _word_count(root, u.split(" ")[0]) == 1]
     rc, tail = run_tests(root, test_cmd)

@@ -92,6 +92,24 @@ def build(scan: dict, only: set | None, resolve: dict) -> dict:
         elif v == "STALE":
             actions.append({"flag": name, "id": r["id"], "kind": "remove-code,archive", "serve": r["serve"],
                             "before": r["envs"], "refs": r["refs"]})
+        elif v == "EXPERIMENT":
+            d = r["decision"]
+            if name in resolve:
+                raise Refused(f"REFUSED {name} is an A/B test. fh ships only the winner Flagsmith's result supports "
+                              f"and never picks one ({d['why']}).")
+            if not d["winner"]:
+                keep.append({"flag": name, "why": "A/B test: " + d["why"]})
+                continue
+            x = r["experiment"]
+            serve = r["serve"]
+            zero = [o["k"] for o in x["options"]]
+            writes = [{"env": n, "enabled": serve["enabled"], "value": serve["value"], "zero": zero} for n in env_names]
+            kind = "conclude,remove-code,archive" if r["refs"] else "conclude,archive"
+            actions.append({"flag": name, "id": r["id"], "kind": kind, "serve": serve, "before": r["envs"],
+                            "refs": r["refs"], "weights": weights_of(name, scan["envs"]),
+                            "conclude": {"env": x["env"], "env_key": x["env_key"], "experiment": x["id"],
+                                         "winner": d["winner"], "option": d["option"], "why": d["why"]},
+                            "converge": {"from": "experiment", "choice": d["winner"], "writes": writes}})
         elif v == "DRIFT":
             choice = resolve.get(name)
             if not choice:
@@ -113,18 +131,37 @@ def build(scan: dict, only: set | None, resolve: dict) -> dict:
     return plan
 
 
+def weights_of(flag: str, envs: list) -> dict:
+    """Variant weights per environment (part of the rollback snapshot)."""
+    out = {}
+    for e in envs:
+        rows = cli.json_of(["flag", "get", flag, "-e", e["key"]], "[(.variants // [])[]|{k:.key,w:.weight}]") or []
+        out[e["name"]] = {r["k"]: r["w"] for r in rows}
+    return out
+
+
+def _weights_arg(w: dict) -> list[str]:
+    return ["--weight", ",".join(f"{k}={float(v):g}" for k, v in sorted(w.items()))] if w else []
+
+
 def commands(plan: dict) -> list[list[str]]:
     """The exact Flagsmith CLI writes `apply` will run, in order."""
     pid = str(plan["project"]["project_id"])
     key = {e["name"]: e["key"] for e in plan["envs"]}
     out = []
     for a in plan["actions"]:
+        c = a.get("conclude")
+        if c:
+            body = ["-F", "rollout_decision=variant", "-F", f"rollout_variant={c['option']}"] if c["option"] \
+                else ["-F", "rollout_decision=control"]
+            out.append(["api", f"api/v1/environments/{c['env_key']}/experiments/{c['experiment']}/complete/", *body])
         for w in (a.get("converge") or {}).get("writes", []):
             c = ["flag", "update", a["flag"], "--project", pid, "-e", key[w["env"]],
                  "--enable" if w["enabled"] else "--disable"]
             if w.get("value") is not None:
                 c += ["--value", str(w["value"]).lower() if isinstance(w["value"], bool) else str(w["value"]),
                       "--type", _vtype(w["value"])]
+            c += _weights_arg({k: 0 for k in w.get("zero") or []})
             out.append(c + ["--yes"])
     for a in plan["actions"]:
         out.append(["feature", "update", a["flag"], "--project", pid, "--archive"])
@@ -161,6 +198,11 @@ def render_md(plan: dict) -> str:
         L += ["## Changes", "", "| Flag | Action | Serves after | Code refs |", "|---|---|---|---|"]
         for a in plan["actions"]:
             L.append(f"| `{a['flag']}` | {a['kind'].replace(',', ' + ')} | {core.show_state(a['serve'])} | {len(a['refs'])} |")
+        for a in plan["actions"]:
+            if a.get("conclude"):
+                L.append(f"\nA/B test `{a['flag']}` in {a['conclude']['env']}: {a['conclude']['why']} "
+                         f"(rule: >= {core.WIN_AT:.0%} chance to win, >= {core.MIN_USERS} users per arm). "
+                         "Completing an experiment can't be undone; rollback restores values and weights.")
         L += ["", "## Flagsmith writes (need your approval)", ""]
         prod = [w for a in plan["actions"] for w in (a.get("converge") or {}).get("writes", []) if is_prod(w["env"])]
         if prod:
@@ -320,25 +362,40 @@ def live_check(plan: dict) -> list[str]:
         if f is None:
             diffs.append(f"{a['flag']}: no longer exists or already archived")
             continue
+        if a.get("conclude"):
+            d = core.decide_winner(f.get("experiment"))
+            if not f.get("experiment"):
+                diffs.append(f"{a['flag']}: the experiment is no longer running")
+            elif d["winner"] != a["conclude"]["winner"]:
+                diffs.append(f"{a['flag']}: result changed ({d['why']})")
         for env, st in a["before"].items():
             now = f["envs"].get(env)
             if not now or core.state_key(now) != core.state_key(st):
                 diffs.append(f"{a['flag']} in {env}: plan saw {core.show_state(st)}, now {core.show_state(now)}")
-            elif now["so"] or now["io"]:
+            elif (now["so"] or now["io"]) and not a.get("conclude"):
                 diffs.append(f"{a['flag']} in {env}: overrides were added")
     return diffs
 
 
 def eval_gate(plan: dict, after: bool = False) -> list[str]:
-    """`flagsmith eval <flag> --test` must agree with the planned state in every environment."""
+    """`flagsmith eval <flag> --test` (as a fresh, transient identity) must agree with the plan in every
+    environment: on/off before the writes, on/off and the served value after them."""
     bad = []
     for a in plan["actions"]:
         for e in plan["envs"]:
             want = a["serve"]["enabled"] if after else a["before"][e["name"]]["enabled"]
-            rc, _ = cli.run(["eval", a["flag"], "-e", e["key"], "--test"], check=False)
+            rc, out = cli.run(["eval", a["flag"], "-e", e["key"], "--identity", "fh-eval-gate", "--test"],
+                              jq=".value", check=False)
             if (rc == 0) != bool(want):
                 bad.append(f"{a['flag']} in {e['name']}: SDK serves {'on' if rc == 0 else 'off'}, "
                            f"expected {'on' if want else 'off'}")
+            elif after and rc == 0 and a.get("conclude"):
+                try:
+                    got = json.loads(out.strip() or "null")
+                except ValueError:
+                    got = out.strip()
+                if str(got) != str(a["serve"]["value"]):
+                    bad.append(f"{a['flag']} in {e['name']}: SDK serves {got!r}, expected {a['serve']['value']!r}")
     return bad
 
 
@@ -366,7 +423,8 @@ def apply(root: str, pid: str, dry_run: bool = False) -> int:
         raise Refused("REFUSED eval gate: " + "; ".join(bad))
     d = ws(root)
     rb = {"plan_id": pid, "project": plan["project"], "envs": plan["envs"],
-          "restore": [{"flag": a["flag"], "archived": True, "before": a["before"]} for a in plan["actions"]],
+          "restore": [{"flag": a["flag"], "archived": True, "before": a["before"], "weights": a.get("weights")}
+                      for a in plan["actions"]],
           "approved_by": rec["by"], "approved_at": rec["at"]}
     rbp = os.path.join(d, f"rollback-{pid}.json")
     with open(rbp, "w") as fh:
@@ -419,6 +477,7 @@ def rollback_commands(rb: dict) -> list[list[str]]:
             if st.get("value") is not None:
                 c += ["--value", str(st["value"]).lower() if isinstance(st["value"], bool) else str(st["value"]),
                       "--type", _vtype(st["value"])]
+            c += _weights_arg((r.get("weights") or {}).get(env) or {})
             out.append(c + ["--yes"])
     return out
 
@@ -450,4 +509,6 @@ def rollback(root: str, pid: str) -> int:
                 bad.append(f"{r['flag']} in {env}")
     print(f"ROLLED BACK {pid}: {n} write(s). " + ("All flags match the pre-apply snapshot." if not bad
                                                  else "MISMATCH: " + ", ".join(bad)))
+    if any(r.get("weights") for r in rb["restore"]):
+        print("Note: a completed experiment stays completed in Flagsmith; its flag values and weights are restored.")
     return 0 if not bad else 8
