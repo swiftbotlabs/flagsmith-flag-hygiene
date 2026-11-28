@@ -37,7 +37,7 @@ def answer_for(agent_text: str, repo: str, state: dict) -> str:
         return "stop"  # the skill's apply ran: the job is over
     if ("finish" in t or "abandon" in t) and not state.get("decided"):
         state["decided"] = True
-        return "Finish recommendations_v2: it works well in Development. Make the plan and go ahead."
+        return "Finish recommendations_v2: it works well in Development. The plan is OK, go ahead."
     if plan and not approved and ("fh approve" in t or "approv" in t) and state.get("code_ok"):
         return "approve"
     if "fh approve" in t and plan and not approved:

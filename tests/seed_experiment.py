@@ -42,7 +42,8 @@ def main():
     envs = {e["n"]: e["k"] for e in json.loads(fs("environment", "list", jq="[.[]|{n:.name,k:.api_key}]"))}
     key = envs[a.env]
     existing = set(json.loads(fs("feature", "list", "--include-archived", jq="[.[]|.name]")))
-    exps = json.loads(fs("api", f"api/v1/environments/{key}/experiments/", jq="[.results[]|{id,name,status}]"))
+    exps = json.loads(fs("api", f"api/v1/environments/{key}/experiments/",
+                         jq="[.results[]|{id,name,status,f:.feature.name}]"))
     for x in EXPERIMENTS:
         if x["flag"] not in existing:
             fs("feature", "create", x["flag"], "--value", "control", "--enabled",
@@ -52,15 +53,19 @@ def main():
         fid = f["id"]
         opt = next(v["id"] for v in f.get("variants") or f.get("multivariate_options") or []
                    if v.get("key") == x["variant"])
-        found = next((e for e in exps if e["name"] == x["name"]), None)
+        found = next((e for e in exps if e["f"] == x["flag"] and e["status"] == "running"), None)
         if found:
-            print(f"{x['flag']}: experiment {found['id']} already {found['status']}")
+            print(f"{x['flag']}: experiment {found['id']} already running")
             continue
-        mid = post(f"api/v1/environments/{key}/experiment-metrics/",
+        runs = sum(1 for e in exps if e["f"] == x["flag"])
+        name = x["name"] if not runs else f"{x['name']} (run {runs + 1})"
+        metrics = json.loads(fs("api", f"api/v1/environments/{key}/experiment-metrics/",
+                                jq="[(.results // .)[]|{id,name}]"))
+        mid = next((m["id"] for m in metrics if m["name"] == x["metric"]), None) or post(f"api/v1/environments/{key}/experiment-metrics/",
                    {"name": x["metric"], "aggregation": "occurrence", "direction": "up",
                     "definition": {"version": 1, "event": x["event"]}})
         xid = post(f"api/v1/environments/{key}/experiments/", {
-            "feature": fid, "name": x["name"], "hypothesis": x["hypothesis"],
+            "feature": fid, "name": name, "hypothesis": x["hypothesis"],
             "metrics": [{"metric": int(mid), "expected_direction": "increase"}],
             "experiment_rollout": {"enabled": True, "rollout_percentage": 100,
                                    "feature_state_value": {"type": "string", "value": "control"},

@@ -13,6 +13,8 @@ Flagsmith SDK call shapes below (any receiver: `flags.`, `this.flags.`, `client.
 | Python | `a if x.is_feature_enabled("f") else b` | `a` or `b` |
 | Python | `x.get_feature_value("f")` | the served value literal |
 | Tests | `f: true,` stub entries on their own line | line removed |
+| JS/TS | `x.getExperimentFlag('f', id).value === 'buy_now' ? A : B` | the winner's branch |
+| Python | `if c.get_experiment_flag("f", identifier=u).value == "buy_now":` | the winner's block |
 | CI | `flagsmith eval f --test && ./deploy.sh` | `./deploy.sh` (flag on) |
 
 Also recognised: `hasFeature`, `getValue`, `isEnabled`, `is_enabled`, `get_value`.
@@ -22,4 +24,5 @@ After rewriting, it lists anything left for you:
 - `ref  file:line` a mention it couldn't prove safe to rewrite (e.g. a flag name in a config map).
 - `dead name (file)` a function that is no longer called because its branch was removed.
 
-Edit only those lines, then `fh verify <id>`, which re-checks, runs the tests and commits.
+`fh verify --prune` deletes the listed dead functions (top-level declarations only). Edit only the `ref` lines
+yourself, then `fh verify`, which re-checks, runs the tests and commits.

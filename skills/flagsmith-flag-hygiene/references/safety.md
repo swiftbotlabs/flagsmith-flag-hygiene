@@ -24,6 +24,17 @@ What can change production, and what stops it.
 
 Writes stop at the first error, and the output says how to undo what ran.
 
+A/B tests (`A/B` lines):
+
+- The result comes from Flagsmith Experimentation (`experiments/<id>/results/`: chance to win, lift, users per arm).
+- A winner ships only with >= 95% chance to win and >= 100 users in every arm, and not when the sample-ratio
+  test fails (p < 0.01). Anything else is "no clear winner" and the flag is kept. `--resolve` on an A/B flag is refused:
+  the skill never picks a winner.
+- `apply` re-reads the result and refuses if the winner changed. It completes the experiment with the winner
+  (`experiments/<id>/complete/`), serves the winning value in every environment with variant weights at 0, checks
+  that with `flagsmith eval --identity ... --test`, then archives. Completing an experiment can't be undone;
+  rollback restores the flag's values and weights.
+
 Other guards:
 
 - The CLI wrapper (`fhlib/cli.py`) raises on any write command unless it is called from apply or

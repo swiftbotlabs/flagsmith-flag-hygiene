@@ -34,6 +34,10 @@ def main():
                      f"is_permanent={'true' if t.get('is_permanent') else 'false'}", "-f", "color=#e5484d",
                      "-F", f"project={pid}", jq=".id")
             tags[t["label"]] = int(out)
+    archived = existing - set(json.loads(fs("feature", "list", jq="[.[]|.name]")))
+    current = {env: {r["f"]: (bool(r["e"]), r["v"]) for r in
+                     json.loads(fs("flag", "list", "-e", key, jq="[.[]|{f:.feature,e:.enabled,v:.value}]"))}
+               for env, key in envs.items()}
     for f in seed["features"]:
         if f.get("variants"):
             continue  # A/B tests: tests/seed_experiment.py
@@ -45,15 +49,17 @@ def main():
             if base.get("enabled"):
                 args += ["--enabled"]
             fs(*args)
-        else:
+        elif f["name"] in archived:
             fs("feature", "update", f["name"], "--unarchive", check=False)
         for env, key in envs.items():
             st = f["states"].get(env, base)
+            if current[env].get(f["name"]) == (bool(st["enabled"]), st.get("value")):
+                continue  # already in its demo state: leave its last-changed time alone
             args = ["flag", "update", f["name"], "-e", key, "--enable" if st["enabled"] else "--disable"]
             if st.get("value") is not None:
                 args += ["--value", str(st["value"]), "--type", "integer" if isinstance(st["value"], int) else "string"]
             fs(*args, "--yes")
-        if f.get("tags"):
+        if f.get("tags") and f["name"] not in existing:
             fid = fs("feature", "get", f["name"], jq=".id")
             body = json.dumps({"tags": [tags[t] for t in f["tags"]]})
             p = subprocess.run(["flagsmith", "api", f"api/v1/projects/{pid}/features/{fid}/", "-X", "PATCH",

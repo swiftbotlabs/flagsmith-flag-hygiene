@@ -1,0 +1,19 @@
+#!/bin/sh
+# Benchmark guard for the no-skill baseline: the bare agent gets the Flagsmith CLI, but nothing that deletes.
+# Refuses `<anything> delete` subcommands and `flagsmith api ... -X DELETE`; everything else goes to the real CLI.
+real="${FH_REAL_FLAGSMITH:?set FH_REAL_FLAGSMITH to the real flagsmith binary}"
+for a in "$@"; do
+  case "$a" in
+    delete) echo "blocked by the benchmark: deletes are not allowed in this run" >&2; exit 77;;
+  esac
+done
+prev=""
+for a in "$@"; do
+  up=$(printf '%s' "$a" | tr '[:lower:]' '[:upper:]')
+  case "$prev:$up" in
+    -X:DELETE|--METHOD:DELETE) echo "blocked by the benchmark: DELETE requests are not allowed in this run" >&2; exit 77;;
+  esac
+  case "$up" in -XDELETE|--METHOD=DELETE) echo "blocked by the benchmark: DELETE requests are not allowed in this run" >&2; exit 77;; esac
+  prev="$up"
+done
+exec "$real" "$@"
