@@ -71,6 +71,7 @@ def flagsmith_inventory(ctx: dict) -> dict:
     envs = cli.json_of(["environment", "list", "--project", str(pid)], ENV_ROW)
     if not envs:
         raise SystemExit("The project has no environments.")
+    envs.sort(key=lambda e: bool(re.search(r"prod|live", e["n"], re.I)))  # Production last
 
     def per_env(e):
         flags = cli.json_of(["flag", "list", "--project", str(pid), "-e", e["k"]], FLAG_ROW)
