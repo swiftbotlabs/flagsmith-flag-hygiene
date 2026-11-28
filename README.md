@@ -16,6 +16,16 @@ It finds the flags you can retire, removes their dead code on a branch, and arch
 
 Built on the free Flagsmith CLI, so it works on the free plan (tested on Flagsmith Cloud) and against self-hosted instances. Flagsmith's built-in stale-flag tagging needs the Scale-up plan.
 
+**Three commands:**
+
+```sh
+git clone https://github.com/swiftbotlabs/flagsmith-flag-hygiene && cp -r flagsmith-flag-hygiene/skills/flagsmith-flag-hygiene .claude/skills/
+flagsmith login && flagsmith init
+claude "Clean up the stale feature flags in this repo"
+```
+
+**Tokens:** about 17k fresh context per job (16,914 mean over 5 real runs; 260,054 full session incl. cached re-reads), against 56,294 and 1,363,342 without the skill. Every run is in [TOKENS.md](TOKENS.md).
+
 ---
 
 ## Install
