@@ -173,13 +173,19 @@ def verify(root: str, pid: str | None, test_cmd: str | None) -> int:
 
 def pr_body(plan: dict, rec: dict) -> str:
     L = [f"## Remove dead feature-flag code (plan `{plan['id']}`)", "",
-         "Each flag below serves the same state in every environment and has not changed for "
-         f"{plan['stale_after']}+. The code now keeps that path, so behaviour does not change.", "",
+         "Each flag below serves one state in every environment (after the plan settles any stalled rollout) "
+         f"and has not changed for {plan['stale_after']}+. The code now keeps that path.", "",
          "| Flag | Kept | Files |", "|---|---|---|"]
     for a in plan["actions"]:
         if a["refs"]:
             files = sorted({l.rsplit(':', 1)[0] for l in a["refs"]})
             L.append(f"| `{a['flag']}` | {core.show_state(a['serve'])} | {', '.join(files)} |")
+    conv = [a for a in plan["actions"] if a.get("converge")]
+    if conv:
+        L += ["", "**Behaviour change:** these stalled rollouts are settled by this plan, so some environments "
+              "change: " + "; ".join(f"`{a['flag']}` -> {core.show_state(a['serve'])} in "
+                                     f"{', '.join(w['env'] for w in a['converge']['writes'])}" for a in conv) +
+              ". Code keeps the settled path."]
     L += ["", "After merge, the flags are archived in Flagsmith (`fh apply`), after a human approval in a terminal, "
           "a re-check that nobody changed them since the plan, and a `flagsmith eval --test` gate. "
           "A rollback file restores them.", ""]

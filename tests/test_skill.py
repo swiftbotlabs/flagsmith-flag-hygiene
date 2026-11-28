@@ -17,6 +17,9 @@ import sys
 import tempfile
 import time
 import unittest
+import warnings
+
+warnings.simplefilter("ignore", ResourceWarning)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -150,11 +153,13 @@ class TestPlantedStale(Base):
     """Positive control: a flag planted as stale must be caught; the same flag changed recently must not."""
 
     def planted(self, age_days):
-        seed = json.load(open(SEED))
+        with open(SEED) as fh:
+            seed = json.load(fh)
         seed["features"].append({"name": "planted_stale_flag", "age_days": age_days,
                                  "states": {"*": {"enabled": True, "value": None}}})
         path = os.path.join(tempfile.mkdtemp(prefix="fh-seed-"), "seed.json")
-        json.dump(seed, open(path, "w"))
+        with open(path, "w") as fh:
+            json.dump(seed, fh)
         return path
 
     def mutate(self, d):
@@ -408,3 +413,17 @@ class TestSpec(unittest.TestCase):
         self.assertLess(len(body.splitlines()), 500)
         for ref in re.findall(r"\]\((references/[^)]+)\)", body):
             self.assertTrue(os.path.exists(os.path.join(SKILL, ref)), ref)
+
+
+class TestUnreachable(unittest.TestCase):
+    def test_js_code_after_inlined_return_removed(self):
+        src = "function r(flags) {\n  if (flags.isFeatureEnabled('a')) {\n    return 2;\n  }\n  return 1;\n}\n"
+        out, notes = codemod.transform("x.js", src, "a", True, None)
+        self.assertEqual(out, "function r(flags) {\n  return 2;\n}\n")
+        out, _ = codemod.transform("x.js", src, "a", False, None)
+        self.assertEqual(out, "function r(flags) {\n  return 1;\n}\n")
+
+    def test_py_code_after_inlined_return_removed(self):
+        src = "def r(flags):\n    if flags.is_feature_enabled('a'):\n        return 2\n    x = 1\n    return x\n\n\ndef s():\n    pass\n"
+        out, _ = codemod.transform("x.py", src, "a", True, None)
+        self.assertEqual(out, "def r(flags):\n    return 2\n\n\ndef s():\n    pass\n")

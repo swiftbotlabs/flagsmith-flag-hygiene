@@ -235,6 +235,38 @@ def _first_quote(src: str) -> str:
     return "'" if src.count("'") >= src.count('"') else '"'
 
 
+def _drop_unreachable_js(src: str, p: int) -> tuple[str, bool]:
+    """Statements after an inlined `return` up to the enclosing `}` can never run: drop them."""
+    i = p
+    while i < len(src):
+        c = src[i]
+        if c in "'\"`":
+            i = _skip_string(src, i)
+            continue
+        if src.startswith("//", i) or src.startswith("/*", i):
+            i = _skip_comment(src, i)
+            continue
+        if c in "([{":
+            k = match_close(src, i)
+            if k < 0:
+                return src, False
+            i = k + 1
+            continue
+        if c == "}":
+            break
+        if c in ")]":
+            return src, False
+        i += 1
+    else:
+        return src, False
+    seg = src[p:i]
+    if not seg.strip():
+        return src, False
+    ls = _line_start(src, i)
+    tail_indent = src[ls:i] if not src[ls:i].strip() else ""
+    return src[:p] + "\n" + tail_indent + src[i:], True
+
+
 def transform_js(src: str, flag: str, enabled: bool, value) -> tuple[str, list[str]]:
     notes: list[str] = []
     lit = "true" if enabled else "false"
@@ -280,6 +312,11 @@ def transform_js(src: str, flag: str, enabled: bool, value) -> tuple[str, list[s
                     src = src[:ls] + src[le:]
                 else:
                     src = src[:r["start"]] + repl + src[r["end"]:]
+                    last = repl.rstrip().splitlines()[-1].strip() if repl.strip() else ""
+                    if is_block and re.match(r"(return|throw)\b", last) and r["else"] is None:
+                        src, cut = _drop_unreachable_js(src, r["start"] + len(repl))
+                        if cut:
+                            notes.append("removed code made unreachable")
             notes.append("if-block resolved")
             changed = True
             break
@@ -386,6 +423,15 @@ def _dedent_lines(lines: list[str], base: str) -> list[str]:
     return [(base + l[ind:]) if l.strip() else "" for l in lines]
 
 
+def _following_siblings(tree, target):
+    for node in ast.walk(tree):
+        for field in ("body", "orelse", "finalbody"):
+            seq = getattr(node, field, None)
+            if isinstance(seq, list) and target in seq:
+                return seq[seq.index(target) + 1:]
+    return []
+
+
 def py_literal(value) -> str:
     if isinstance(value, str) and re.fullmatch(r"-?\d+(\.\d+)?", value):
         return value
@@ -444,6 +490,12 @@ def transform_py(src: str, flag: str, enabled: bool, value) -> tuple[str, list[s
         else:
             new = []
         before, after = lines[:target.lineno - 1], lines[target.end_lineno:]
+        if take_body and not target.orelse and isinstance(target.body[-1], (ast.Return, ast.Raise)):
+            sib = _following_siblings(tree, target)
+            if sib:
+                n_drop = sib[-1].end_lineno - target.end_lineno
+                after = after[n_drop:]
+                notes.append("removed code made unreachable")
         if not new:
             # keep the enclosing block valid
             prev = before[-1] if before else ""
