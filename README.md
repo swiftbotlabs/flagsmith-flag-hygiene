@@ -1,7 +1,5 @@
 # flagsmith-flag-hygiene
 
-[![tests](https://github.com/swiftbotlabs/flagsmith-flag-hygiene/actions/workflows/tests.yml/badge.svg)](https://github.com/swiftbotlabs/flagsmith-flag-hygiene/actions/workflows/tests.yml)
-
 **An Agent Skill that pays off feature-flag debt in Flagsmith, end to end, and never touches production without a person's sign-off.**
 
 It finds the flags you can retire, removes their dead code on a branch, and archives them with the Flagsmith CLI after you approve, with a rollback ready.
