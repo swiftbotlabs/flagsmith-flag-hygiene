@@ -4,9 +4,9 @@
 
 It finds the flags you can retire, removes their dead code on a branch, and archives them with the Flagsmith CLI after you approve, with a rollback ready.
 
-[![Watch the 2-minute demo: a real Claude Code run on Flagsmith Cloud](docs/img/video-poster.png)](https://apps.swiftbotlab.workers.dev/proof/flag-hygiene/flag-hygiene-demo.mp4)
+[![Watch the 2-minute demo: a real Claude Code run on Flagsmith Cloud](docs/img/video-poster-v3.png)](https://youtu.be/q6J76xjwCLw)
 
-**[Watch the demo (2 min)](https://apps.swiftbotlab.workers.dev/proof/flag-hygiene/flag-hygiene-demo.mp4)**: a real Claude Code run on Flagsmith Cloud. 6 dead flags retired, 8 files cleaned, 1 approval typed by a person, under 2 minutes of agent time.
+**[Watch the demo (2 min)](https://youtu.be/q6J76xjwCLw)**: a real Claude Code run on Flagsmith Cloud. 6 dead flags retired, 8 files cleaned, 1 approval typed by a person, under 2 minutes of agent time.
 
 - **Finds** stale flags (same state everywhere, unchanged for N days), orphaned flags (no code reads them), stalled rollouts (environments disagree and nobody touched it), and flags your code reads that Flagsmith doesn't have.
 - **Closes A/B tests.** Reads Flagsmith Experimentation's result and ships a variant only when it clearly won (>= 95% chance to win, >= 100 users per arm). No clear winner: the test keeps running. It never picks one.
