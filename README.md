@@ -173,24 +173,21 @@ The skill itself: description 200 tokens, SKILL.md 757.
 
 Closest public cleanup skills, from their own SKILL.md files (read 2026-11-28): PostHog's
 [`cleaning-up-stale-feature-flags`](https://github.com/PostHog/skills/tree/HEAD/skills/omnibus/cleaning-up-stale-feature-flags)
-and Unleash's [`featureops` skill](https://github.com/Unleash/unleash-claude-skills/tree/HEAD/skills/featureops); and two other
-Toggle Wars entries that touch the same job, from their READMEs (read 2026-11-30):
-[FlagPilot](https://github.com/gaikwadashutosh35/flagpilot-ai) (Track 1: an experiment copilot) and
-[guildgate](https://github.com/afreenorbit/guildgate-flagsmith) (a Discord release agent whose Track 4 skill archives stale flags).
-Each is good at what it sets out to do; the table only covers the cleanup and close-out job.
+and Unleash's [`featureops` skill](https://github.com/Unleash/unleash-claude-skills/tree/HEAD/skills/featureops).
+Both are good instruction-driven guides; this one puts the steps in scripts and gates.
 
-| | flag-hygiene | guildgate skill | FlagPilot | PostHog skill | Unleash skill |
-|---|---|---|---|---|---|
-| Finds stale and unused flags | yes (any plan, from CLI data; also flags no code reads) | yes (deterministic: unchanged, no overrides, same everywhere) | no | yes (usage + rollout) | yes (audit cadence) |
-| Removes the dead code | yes: deterministic codemod on a branch, tests, commit | no (Flagsmith state only) | no | the agent edits | the agent edits, from a pattern table |
-| A/B close-out: reads Flagsmith's result, ships only a clear winner, removes the losing branch from the code | yes (>= 95% chance, >= 100 users per arm; the agent never picks) | reads results at a 95% bar (its 3 tests kept the control); no code removal | reads results at 95%, pre-registered; ship and cleanup not covered | not in this skill | asks the user which variant won |
-| Changes the flag platform | archive (+ ship winner, finish rollout), after approval | archive, after approval | creates and runs the experiment | no (left for later) | archive, after deploy |
-| Dry-run plan with a content hash, re-checked live before writes | yes | dry run with before/after | no | no | no |
-| Human approval | `fh approve` in an interactive terminal; the agent can't | Discord button / console + confirm code; agent tokens can't approve | a person approves each privileged step | in chat, for push/PR | in chat (optional hook) |
-| SDK gate (`flagsmith eval --test`) before and after writes | yes, every environment | after the archive | no | no | no |
-| Rollback | file written before the first write; `fh rollback <id>` | one-click roll back (un-archive) | not mentioned | no | no |
-| Stalled rollout (envs disagree) | person picks finish/abandon, then converged and archived | not mentioned | n/a | n/a | asks which path stays |
-| Automated tests | 42, real flagsmith CLI vs a mock API | live + unit (count not given) | Vitest/Playwright (count not given) | n/a | n/a |
+| | flag-hygiene | PostHog skill | Unleash skill |
+|---|---|---|---|
+| Finds stale and unused flags | yes (any plan, from CLI data) | yes (usage + rollout) | yes (audit cadence) |
+| Code edits | deterministic codemod + listed leftovers | the agent edits | the agent edits, from a pattern table |
+| Changes the flag platform | archive, after approval | no (left for later) | archive, after deploy |
+| Dry-run plan with a content hash | yes | no | no |
+| Approval only from an interactive terminal | yes | in chat, for push/PR | in chat (optional hook for risky saves) |
+| Live re-check against the plan before writes | yes | no | no |
+| SDK eval gate (`flagsmith eval --test`) before and after | yes | no | no |
+| Rollback file written before the first write | yes | no | no |
+| Stalled rollout (envs disagree): person picks finish/abandon | yes, then converged and archived | n/a | asks which path stays |
+| A/B test: reads the result, ships only a clear winner, refuses to pick one | yes (>= 95% chance, >= 100 users per arm) | not in this skill | asks the user which variant won |
 
 ## The agent loop (for teams that want it hands-off)
 
